@@ -11,6 +11,7 @@ import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Base64;
 
@@ -92,6 +93,8 @@ final class RelayClient {
 
     private volatile WebSocket webSocket;
     private volatile boolean closed;
+    private PowerManager.WakeLock relayCpuWakeLock;
+    private String cpuWakeLockError = "";
     private int reconnectAttempt;
     private long reconnectAttemptCount;
     private long disconnectCount;
@@ -167,6 +170,7 @@ final class RelayClient {
 
     synchronized void close() {
         closed = true;
+        releaseCpuWakeLock();
         mainHandler.removeCallbacksAndMessages(null);
         clearHeartbeatState();
         unregisterNetworkCallback();
@@ -185,6 +189,9 @@ final class RelayClient {
     synchronized JSONObject diagnostics() throws JSONException {
         String observedNetworkType = currentNetworkSnapshotType();
         return new JSONObject()
+                .put("cpuWakeLockHeld", relayCpuWakeLock != null && relayCpuWakeLock.isHeld())
+                .put("cpuWakeLockError", cpuWakeLockError)
+                .put("push", RelayPush.diagnostics(context))
                 .put("connectionId", connectionId)
                 .put("relayConnectedAt", relayConnectedAt)
                 .put("lastRelayHeartbeatAt", lastRelayHeartbeatAt)
@@ -206,6 +213,34 @@ final class RelayClient {
                 .put("reconnectBackoffAttempt", reconnectAttempt)
                 .put("currentNetworkType", observedNetworkType)
                 .put("socketPresent", webSocket != null);
+    }
+
+    // CPU time only for actual work. FCM owns waking an idle/suspended device.
+    private void acquireCpuWakeLock() {
+        try {
+            PowerManager power = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (power == null) {
+                cpuWakeLockError = "PowerManager unavailable";
+                return;
+            }
+            if (relayCpuWakeLock == null) {
+                relayCpuWakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MCPocket:relayCpu");
+                relayCpuWakeLock.setReferenceCounted(false);
+            }
+            relayCpuWakeLock.acquire(60_000L);
+            cpuWakeLockError = "";
+        } catch (RuntimeException error) {
+            cpuWakeLockError = error.getClass().getSimpleName();
+        }
+    }
+
+    private void releaseCpuWakeLock() {
+        if (relayCpuWakeLock == null) return;
+        try {
+            if (relayCpuWakeLock.isHeld()) relayCpuWakeLock.release();
+        } finally {
+            relayCpuWakeLock = null;
+        }
     }
 
     private synchronized void connect() {
@@ -230,6 +265,7 @@ final class RelayClient {
                     }
                     listener.onRelayState("verifying", remoteEndpoint, "relay socket open; verifying heartbeat");
                     startHeartbeatLoop(webSocket);
+                    RelayPush.register(context, RelayClient.this);
                 }
             }
 
@@ -285,6 +321,7 @@ final class RelayClient {
     }
 
     private synchronized void sendHeartbeat(WebSocket socket, long timeoutMs, boolean periodic) {
+        if (!closed && !pendingProxies.isEmpty()) acquireCpuWakeLock();
         if (periodic) heartbeatGaps.tick(SystemClock.elapsedRealtime());
         if (closed || socket != webSocket || pendingHeartbeatNonce != null) {
             return;
@@ -293,9 +330,11 @@ final class RelayClient {
         pendingHeartbeatNonce = nonce;
         lastRelayHeartbeatAt = Instant.now().toString();
         try {
+            PowerManager power = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
             boolean queued = socket.send(new JSONObject()
                     .put("type", "ping")
                     .put("nonce", nonce)
+                    .put("interactive", power != null && power.isInteractive())
                     .put("sentAtElapsedMs", SystemClock.elapsedRealtime())
                     .toString());
             if (queued) heartbeatSentCount++;
@@ -412,6 +451,18 @@ final class RelayClient {
      * no socket means reconnect immediately (skipping the backoff, which does not tick during
      * sleep); an existing socket gets a short-fuse ping so a zombie is replaced within seconds.
      */
+    synchronized void registerPushToken(String token) {
+        if (closed || webSocket == null) return;
+        try { webSocket.send(new JSONObject().put("type", "push_register").put("token", token).toString()); }
+        catch (JSONException ignored) { }
+    }
+
+    synchronized void wakeFromPush() {
+        if (closed) return;
+        acquireCpuWakeLock();
+        probeAfterWake();
+    }
+
     private void probeAfterWake() {
         synchronized (this) {
             if (closed) return;
@@ -543,6 +594,11 @@ final class RelayClient {
         } catch (JSONException error) {
             return;
         }
+        if ("push_registered".equals(envelope.optString("type", ""))) {
+            context.getSharedPreferences(McpNodeService.PREFS, Context.MODE_PRIVATE).edit()
+                    .putBoolean("push_registered", envelope.optBoolean("enabled", false)).apply();
+            return;
+        }
         if ("pong".equals(envelope.optString("type", ""))) {
             handleHeartbeatPong(socket, envelope);
             return;
@@ -570,6 +626,7 @@ final class RelayClient {
         // A duplicate transport envelope must not enqueue the same request twice.
         if (pendingProxies.containsKey(requestId)) return;
         PendingProxy pending = new PendingProxy(socket, envelope, requestId);
+        acquireCpuWakeLock();
         pending.work = new FutureTask<>(() -> {
             try {
                 proxyToLoopback(pending);
@@ -577,6 +634,7 @@ final class RelayClient {
                 pending.lease.close();
                 synchronized (RelayClient.this) {
                     if (pendingProxies.get(requestId) == pending) pendingProxies.remove(requestId);
+                    if (pendingProxies.isEmpty()) releaseCpuWakeLock();
                 }
             }
             return null;

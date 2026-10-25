@@ -732,6 +732,7 @@ final class HumanHelpStore {
         manager.createNotificationChannel(channel);
 
         String requestId = request.optString("requestId");
+        boolean alreadyPosted = NotificationPolicy.isActive(manager, requestId.hashCode());
         PendingIntent pending = PendingIntent.getActivity(
                 context,
                 requestId.hashCode(),
@@ -744,13 +745,14 @@ final class HumanHelpStore {
                 .setStyle(new Notification.BigTextStyle().bigText(request.optString("instruction", "")))
                 .setCategory(Notification.CATEGORY_MESSAGE)
                 .setPriority(Notification.PRIORITY_HIGH)
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(false)
                 .setContentIntent(pending);
         // Service owns delivery; notifications never count as a display receipt.
         AgentAttention.applyPublicLockscreen(builder);
         Notification notification = builder.build();
         manager.notify(requestId.hashCode(), notification);
-        AgentAttention.alert(context);
+        if (!alreadyPosted) AgentAttention.alert(context);
     }
 
     private static void postTerminalNotification(
@@ -763,12 +765,6 @@ final class HumanHelpStore {
         if (manager == null) {
             return;
         }
-        NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID,
-                "Human help requests",
-                NotificationManager.IMPORTANCE_HIGH);
-        AgentAttention.configureUrgentChannel(channel);
-        manager.createNotificationChannel(channel);
         String requestId = request.optString("requestId");
         Intent open = new Intent(context, HumanHelpActivity.class)
                 .putExtra(EXTRA_REQUEST_ID, requestId)
@@ -778,7 +774,8 @@ final class HumanHelpStore {
                 requestId.hashCode(),
                 open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder builder = new Notification.Builder(context, CHANNEL_ID)
+        Notification.Builder builder = NotificationPolicy.status(context,
+                        NotificationPolicy.HELP_STATUS, "PICO 請求結果", CHANNEL_ID)
                 .setSmallIcon(icon)
                 .setContentTitle(title)
                 .setContentText(message)
@@ -788,7 +785,7 @@ final class HumanHelpStore {
                 .setCategory(Notification.CATEGORY_STATUS)
                 .setAutoCancel(true)
                 .setContentIntent(pending);
-        AgentAttention.applyPublicLockscreen(builder);
+        builder.setVisibility(Notification.VISIBILITY_PUBLIC);
         Notification notification = builder.build();
         manager.notify(requestId.hashCode(), notification);
     }

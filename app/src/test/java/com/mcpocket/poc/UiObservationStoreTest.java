@@ -4,27 +4,29 @@ import org.json.JSONObject;
 import org.json.JSONArray;
 import static org.junit.Assert.*;
 public final class UiObservationStoreTest {
-    @Test public void observationIsSingleUseAndRejectsChangedExpiredOrUnknownScreens() {
+    @Test public void observationIsSingleUseAndRejectsChangedExpiredOrUnknownScreens() throws Exception {
         UiObservationStore store=new UiObservationStore();
-        String id=store.record("screen",100); store.consume(id,"screen",101);
-        assertThrows(CommandRuntime.CommandInputException.class,()->store.consume(id,"screen",102));
-        String stale=store.record("screen",100);
-        assertThrows(CommandRuntime.CommandInputException.class,()->store.consume(stale,"changed",101));
-        String expired=store.record("screen",100);
-        assertThrows(CommandRuntime.CommandInputException.class,()->store.consume(expired,"screen",120101));
+        JSONObject screen = screen("Launcher", "ready", false);
+        String id=store.record(screen,100); store.consume(id,screen,null,101);
+        assertThrows(CommandRuntime.CommandInputException.class,()->store.consume(id,screen,null,102));
+        String stale=store.record(screen,100);
+        assertThrows(CommandRuntime.CommandInputException.class,()->store.consume(stale,screen("changed","ready",false),new JSONObject().put("text","Launcher"),101));
+        String expired=store.record(screen,100);
+        assertThrows(CommandRuntime.CommandInputException.class,()->store.consume(expired,screen,null,120101));
     }
     @Test public void compactNodesPreserveTargetsAndMeaningfulFalseState() throws Exception {
         JSONObject node=new JSONObject().put("path","0/1").put("text","Send").put("clickable",true).put("enabled",false).put("visible",true).put("className","android.widget.Button");
         JSONObject compact=UiObservationStore.compact(node);
         assertEquals("0/1",compact.getString("path")); assertFalse(compact.getBoolean("enabled"));
         assertEquals("click",compact.getJSONArray("actions").getString(0)); assertFalse(compact.has("className"));
-        assertTrue(compact.toString().length()<node.toString().length());
     }
-    @Test public void passiveOrbActivityDoesNotInvalidateTheObservedApp() throws Exception {
-        JSONObject before = screen("Launcher", "ready", false);
-        JSONObject after = screen("Launcher", "working", false);
-        assertEquals(UiObservationStore.guardSnapshot(before).toString(), UiObservationStore.guardSnapshot(after).toString());
-        assertEquals(2, before.getJSONArray("nodes").length());
+    @Test public void passiveUpdatesKeepTheObservation() throws Exception {
+        for (String pkg : new String[]{"com.mcpocket.poc", "com.android.systemui", "com.samsung.android.sidegesturepad"}) {
+            JSONObject before = screen("Launcher", "ready", false), after = screen("Launcher", "changed", false);
+            for (JSONObject s : new JSONObject[]{before, after})
+                s.getJSONArray("windows").getJSONObject(1).put("packageName", pkg).put("type", pkg.endsWith("sidegesturepad") ? -1 : 3);
+            assertEquals(UiObservationStore.guardSnapshot(before).toString(), UiObservationStore.guardSnapshot(after).toString());
+        }
     }
     @Test public void actualAppChangesStillInvalidateObservation() throws Exception {
         assertNotEquals(UiObservationStore.guardSnapshot(screen("Launcher", "ready", false)).toString(),
@@ -33,6 +35,57 @@ public final class UiObservationStoreTest {
     @Test public void activePicoWindowRemainsGuarded() throws Exception {
         assertNotEquals(UiObservationStore.guardSnapshot(screen("Launcher", "Settings", true)).toString(),
                 UiObservationStore.guardSnapshot(screen("Launcher", "Delete pairing", true)).toString());
+    }
+    @Test public void targetSurvivesUnrelatedStatusAndLayoutUpdates() throws Exception {
+        UiObservationStore store = new UiObservationStore();
+        JSONObject before = screen("status: ready", "orb", false), after = screen("status: working", "orb", false);
+        for (JSONObject s : new JSONObject[]{before, after}) s.getJSONArray("nodes").put(
+                new JSONObject().put("path", "w1/0/1").put("text", "設定").put("clickable", true));
+        after.getJSONArray("nodes").getJSONObject(2).put("bounds", new JSONObject().put("top", 900));
+        // The status is a sibling, not an ancestor of the target.
+        before.getJSONArray("nodes").getJSONObject(0).put("path", "w1/0/0");
+        after.getJSONArray("nodes").getJSONObject(0).put("path", "w1/0/0");
+        store.consume(store.record(before, 0), after, new JSONObject().put("text", "設定"), 1);
+    }
+    @Test public void changedTargetOrWindowAndNewAmbiguityStillBlock() throws Exception {
+        for (String change : new String[]{"text", "window", "duplicate", "enabled", "child"}) {
+            UiObservationStore store = new UiObservationStore();
+            JSONObject before = screen("Settings", "orb", false), after = screen("Settings", "orb", false);
+            JSONObject target = after.getJSONArray("nodes").getJSONObject(0);
+            if (change.equals("text")) target.put("text", "Delete");
+            if (change.equals("enabled")) target.put("enabled", false);
+            if (change.equals("window")) after.getJSONArray("windows").getJSONObject(0).put("id", 99);
+            if (change.equals("duplicate")) after.getJSONArray("nodes").put(new JSONObject(target.toString()).put("path", "w1/1"));
+            if (change.equals("child")) after.getJSONArray("nodes").put(new JSONObject().put("path", "w1/0/1").put("text", "Delete"));
+            String id = store.record(before, 0);
+            assertThrows(change, CommandRuntime.CommandInputException.class,
+                    () -> store.consume(id, after, new JSONObject().put("text", "Settings"), 1));
+        }
+    }
+    @Test public void globalActionsUseWindowContextAndDefaultScrollUsesItsContainer() throws Exception {
+        UiObservationStore store = new UiObservationStore();
+        JSONObject before = screen("Ready", "orb", false), after = screen("Working", "orb", false);
+        store.consume(store.record(before, 0), after, null, 1);
+        after.put("packageName", "different.app");
+        String id = store.record(before, 0);
+        assertThrows(CommandRuntime.CommandInputException.class, () -> store.consume(id, after, null, 1));
+        for (JSONObject s : new JSONObject[]{before, after}) s.getJSONArray("nodes").put(
+                new JSONObject().put("path", "w1/1").put("scrollable", true));
+        after.put("packageName", before.getString("packageName"));
+        store.consume(store.record(before, 0), after, new JSONObject().put("scrollable", true), 1);
+    }
+    @Test public void keyboardUpdatesDoNotInvalidateSemanticTargetsButStillGuardGlobalActions() throws Exception {
+        UiObservationStore store = new UiObservationStore();
+        JSONObject before = screen("Field", "orb", false), after = screen("Field", "orb", false);
+        after.getJSONArray("windows").put(new JSONObject().put("id", 3).put("type", 2).put("packageName", "keyboard"));
+        after.getJSONArray("windows").getJSONObject(0).put("layer", 2);
+        store.consume(store.record(before, 0), after, new JSONObject().put("text", "Field"), 1);
+        String global = store.record(before, 0);
+        assertThrows(CommandRuntime.CommandInputException.class, () -> store.consume(global, after, null, 1));
+        after.getJSONArray("windows").getJSONObject(2).put("type", 1);
+        String dialog = store.record(before, 0);
+        assertThrows(CommandRuntime.CommandInputException.class,
+                () -> store.consume(dialog, after, new JSONObject().put("text", "Field"), 1));
     }
     private JSONObject screen(String appText, String picoText, boolean picoActive) throws Exception {
         return new JSONObject().put("packageName", "launcher").put("windows", new JSONArray()

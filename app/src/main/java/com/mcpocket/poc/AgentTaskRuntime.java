@@ -69,8 +69,7 @@ final class AgentTaskRuntime {
             task.put("status", "expired")
                     .put("completedAt", at)
                     .put("updatedAt", at)
-                    .put("leaseExpiresAt", JSONObject.NULL)
-                    .put("screenAwakeUntilTerminal", false);
+                    .put("leaseExpiresAt", JSONObject.NULL);
             task.getJSONArray("notes").put(new JSONObject()
                     .put("at", at)
                     .put("text", "Auto-expired: no task update or Agent activity for "
@@ -119,7 +118,7 @@ final class AgentTaskRuntime {
                 .put("retainedTasks", tasks.size())
                 .put("activeTasks", active)
                 .put("screenAwakeTasks", awakeTaskCount())
-                .put("screenAwakePolicy", "Open task keeps the display on for 3 minutes after the last screen-driving call (ui.*, screen.capture, app.launch, url.open); background calls never wake it")
+                .put("screenAwakePolicy", "Commands hold the screen; task activity keeps the unlock session usable")
                 .put("staleTasks", stale);
     }
 
@@ -149,7 +148,6 @@ final class AgentTaskRuntime {
 
         if (awakeTaskCount() >= MAX_TASKS)
             throw new CommandRuntime.CommandInputException("Finish or cancel an existing task before creating another");
-        task.put("screenAwakeUntilTerminal", true).put("screenAwakeIdleTimeoutMs", AgentScreenLease.IDLE_MS);
         tasks.put(taskId, task);
         HomePulse.task(task);
         trim();
@@ -193,7 +191,6 @@ final class AgentTaskRuntime {
             task.put("leaseExpiresAt", now.plusMillis(ACTIVE_PROJECTION_LEASE_MS).toString());
         }
         HomePulse.task(task);
-        task.put("screenAwakeUntilTerminal", !isTerminal(task.optString("status")));
         awakeTasksChanged.accept(awakeTaskCount());
         return copy(task);
     }

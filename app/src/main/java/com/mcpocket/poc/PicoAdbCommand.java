@@ -24,7 +24,7 @@ final class PicoAdbCommand {
                         .put("description", "Android ADB shell command, including pipes and shell syntax. Runs with shell UID 2000 permissions.")
                 : new JSONObject().put("type", "array").put("minItems", 1).put("maxItems", 128)
                         .put("items", new JSONObject().put("type", "string").put("maxLength", 8192))
-                        .put("description", "ADB command and arguments, without adb or global selectors. Target phone is supplied automatically. Local push/pull/install paths are relative to the PickPico workspace. Examples: [push, file.txt, /sdcard/Download/file.txt], [pull, /sdcard/Download/file.txt, copy.txt], [install, -r, app.apk], [logcat, -d]."));
+                        .put("description", "ADB args without adb/global selectors; target is supplied. Local files use workspace paths. Examples: [push,file.txt,/sdcard/Download/file.txt], [install,-r,app.apk]. Update PickPico with app.update_latest."));
         return new JSONObject().put("type", "object").put("properties", properties)
                 .put("required", new JSONArray().put(key)).put("additionalProperties", false);
     }

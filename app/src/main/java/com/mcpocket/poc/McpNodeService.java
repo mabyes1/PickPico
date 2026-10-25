@@ -67,6 +67,20 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class McpNodeService extends Service implements McpToolActions {
+    public static final String ACTION_RELAY_WAKE = "com.mcpocket.poc.action.RELAY_WAKE";
+    private static volatile McpNodeService activeInstance;
+
+    static void refreshPushToken(String token) {
+        McpNodeService service = activeInstance;
+        if (service != null && service.relayClient != null) service.relayClient.registerPushToken(token);
+    }
+
+    static boolean wakeExistingRelay() {
+        McpNodeService service = activeInstance;
+        if (service == null || service.relayClient == null || !service.nodeActive) return false;
+        service.relayClient.wakeFromPush();
+        return true;
+    }
     public static final String ACTION_START = "com.mcpocket.poc.action.START";
     public static final String ACTION_STOP = "com.mcpocket.poc.action.STOP";
     public static final String ACTION_RESET_RELAY_IDENTITY = "com.mcpocket.poc.action.RESET_RELAY_IDENTITY";
@@ -105,7 +119,6 @@ public final class McpNodeService extends Service implements McpToolActions {
     private static final String UNLOCK_CHANNEL_ID = "mcpocket_unlock_requests";
     // Agents give up on a tool call after roughly a minute, so answer UNLOCK_REQUIRED before that.
     static final long DEFAULT_UNLOCK_WAIT_MS = 45_000L;
-    private static final long UNLOCK_NUDGE_INTERVAL_MS = 12_000L;
     private static final int MAX_PROCESS_SESSIONS = 20;
     private static final long AUTO_UPDATE_INITIAL_DELAY_MS = 10_000L;
     private static final long AUTO_UPDATE_INTERVAL_MS = TimeUnit.MINUTES.toMillis(5L);
@@ -162,7 +175,7 @@ public final class McpNodeService extends Service implements McpToolActions {
     public void onCreate() {
         super.onCreate();
         HomePulse.reset();
-        ExtendUnlockControl.recoverIfNeeded(this);
+        AgentUnlockControl.get(this).checkExpiry();
         createNotificationChannel();
         android.content.IntentFilter screenFilter = new android.content.IntentFilter(Intent.ACTION_USER_PRESENT);
         screenFilter.addAction(Intent.ACTION_SCREEN_ON);
@@ -182,6 +195,19 @@ public final class McpNodeService extends Service implements McpToolActions {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        activeInstance = this;
+        if (intent != null && ACTION_RELAY_WAKE.equals(intent.getAction())) {
+            SharedPreferences saved = getSharedPreferences(PREFS, MODE_PRIVATE);
+            if (!saved.getBoolean(KEY_DESIRED_RUNNING, false)) { stopSelf(); return START_NOT_STICKY; }
+            if (nodeActive) {
+                startAsForeground("PICO 收到遠端請求");
+                if (relayClient != null) relayClient.wakeFromPush();
+                return START_STICKY;
+            }
+            intent = new Intent(this, McpNodeService.class).setAction(ACTION_START)
+                    .putExtra(EXTRA_TOKEN, saved.getString(KEY_TOKEN, ""))
+                    .putExtra(EXTRA_ENABLE_MEDIA_FGS, false);
+        }
         if (intent == null) {
             SharedPreferences saved = getSharedPreferences(PREFS, MODE_PRIVATE);
             if (!saved.getBoolean(KEY_DESIRED_RUNNING, false)) { stopSelf(); return START_NOT_STICKY; }
@@ -286,6 +312,8 @@ public final class McpNodeService extends Service implements McpToolActions {
 
     @Override
     public void onDestroy() {
+        AgentUnlockControl.get(this).revoke("service_stopped");
+        if (activeInstance == this) activeInstance = null;
         nodeActive = false;
         HomePulse.reset();
         agentScreenDestroyed = true;
@@ -345,6 +373,7 @@ public final class McpNodeService extends Service implements McpToolActions {
     @Override
     public void onAgentCommandDispatched(String commandId, String agent) {
         try {
+            if (!commandId.endsWith(".status") && !"phone.unlock".equals(commandId)) AgentUnlockControl.get(this).keepWorking();
             agentTasks.touch(agent, System.currentTimeMillis());
             postAgentScreenAction(() -> {
                 agentScreenLease.touchTask(SystemClock.elapsedRealtime());
@@ -375,25 +404,31 @@ public final class McpNodeService extends Service implements McpToolActions {
         }
 
         long waitStarted = SystemClock.elapsedRealtime();
+        AgentUnlockControl temporaryUnlock = AgentUnlockControl.get(this);
+        boolean sessionMode = temporaryUnlock.enabled() && temporaryUnlock.requestsAllowed();
+        boolean ownerRequest = sessionMode && temporaryUnlock.needsAuthentication();
         long deadline = waitStarted + Math.max(0L, unlockWaitTimeoutMs);
-        // Samsung's unlock screen times out within seconds, so keep the display lit for the
-        // whole wait and remind the owner periodically instead of ringing once.
+        // Keep Samsung's unlock screen visible for the wait, with one owner
+        // alert. Waiting is not a reason to buzz again every twelve seconds.
         PowerManager.WakeLock screenHold = holdScreenForUnlock(Math.max(0L, unlockWaitTimeoutMs) + 3000L);
-        requestOwnerUnlock(commandId, description, false);
-        long nextNudge = waitStarted + UNLOCK_NUDGE_INTERVAL_MS;
+        if (ownerRequest) temporaryUnlock.requestOwner();
+        else if (!sessionMode) requestOwnerUnlock(commandId, description);
         try {
             while (isKeyguardLocked() && SystemClock.elapsedRealtime() < deadline) {
                 if (Thread.currentThread().isInterrupted()) break;
                 RelayRequestScope.checkCurrent();
+                if (ownerRequest && !temporaryUnlock.ownerRequestWaiting()) break;
+                if (sessionMode && temporaryUnlock.active() && !temporaryUnlock.needsAuthentication()) {
+                    if (!temporaryUnlock.tryUnlock())
+                        return temporaryUnlockBlocked(temporaryUnlock, "UNLOCK_FAILED_OR_UNKNOWN", callCount);
+                    break;
+                }
                 long remaining = deadline - SystemClock.elapsedRealtime();
                 if (remaining <= 0L) break;
-                if (SystemClock.elapsedRealtime() >= nextNudge) {
-                    nextNudge += UNLOCK_NUDGE_INTERVAL_MS;
-                    requestOwnerUnlock(commandId, description, true);
-                }
                 SystemClock.sleep(Math.min(200L, Math.max(1L, remaining)));
             }
         } finally {
+            if (ownerRequest) temporaryUnlock.finishOwnerRequest();
             cancelUnlockNotification();
             if (screenHold != null && screenHold.isHeld()) {
                 try {
@@ -459,7 +494,7 @@ public final class McpNodeService extends Service implements McpToolActions {
         }
     }
 
-    private void requestOwnerUnlock(String commandId, String description, boolean repeat) {
+    private void requestOwnerUnlock(String commandId, String description) {
         Intent unlock = new Intent(this, HyperUnlockActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -467,15 +502,14 @@ public final class McpNodeService extends Service implements McpToolActions {
         // A trusted device (Smart Lock) only has the lock screen cover left; dismissing it
         // needs no owner input, so skip the notification and the attention alert.
         boolean trusted = KeyguardTrust.current(this) == KeyguardTrust.State.TRUSTED_DISMISSIBLE;
+        NotificationManager notifications = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        boolean alreadyPosted = notifications != null && NotificationPolicy.isActive(notifications, UNLOCK_NOTIFICATION_ID);
         if (!trusted) postUnlockNotification(commandId, description, unlock);
         try {
             startActivity(unlock);
         } catch (RuntimeException ignored) {
         }
-        if (!trusted) {
-            if (repeat) AgentAttention.nudge(this);
-            else AgentAttention.alert(this);
-        }
+        if (!trusted && !alreadyPosted) AgentAttention.alert(this);
     }
 
     private void postUnlockNotification(String commandId, String description, Intent unlockIntent) {
@@ -511,6 +545,7 @@ public final class McpNodeService extends Service implements McpToolActions {
                 .setStyle(new Notification.BigTextStyle().bigText(detail))
                 .setCategory(Notification.CATEGORY_CALL)
                 .setPriority(Notification.PRIORITY_HIGH)
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .setOngoing(true)
                 .setTimeoutAfter(60_000L)
@@ -571,6 +606,7 @@ public final class McpNodeService extends Service implements McpToolActions {
     @Override
     public void onAgentTasksChanged(int activeTasks) {
         postAgentScreenAction(() -> {
+            if (activeTasks > 0) AgentUnlockControl.get(this).keepWorking();
             awakeTaskCount = activeTasks;
             agentScreenLease.tasksChanged(activeTasks, SystemClock.elapsedRealtime());
             // Active tasks extend the unlock timeout for 3 minutes instead of
@@ -604,7 +640,7 @@ public final class McpNodeService extends Service implements McpToolActions {
         agentScreenLease.expireIfNeeded(now);
 
         long screenHoldMs = agentScreenLease.remainingScreenHold(now);
-        long unlockExtendMs = agentScreenLease.remainingUnlockExtension(now);
+        long unlockExtendMs = unlockExtensionRemaining();
 
         if (screenHoldMs > 0L) {
             refreshAgentScreenLease(Math.max(1L, screenHoldMs));
@@ -625,6 +661,14 @@ public final class McpNodeService extends Service implements McpToolActions {
         if (nextCheckMs > 0L) {
             mainHandler.postDelayed(agentScreenIdleReleaseRunnable, Math.max(1L, nextCheckMs));
         }
+    }
+
+    private long unlockExtensionRemaining() {
+        long now = SystemClock.elapsedRealtime();
+        AgentUnlockControl owner = AgentUnlockControl.get(this);
+        long task = !owner.enabled() || agentScreenLease.hasManualUnlockLease(now)
+                ? agentScreenLease.remainingUnlockExtension(now) : 0;
+        return Math.max(task, owner.remainingMs());
     }
 
     private static long minPositive(long a, long b) {
@@ -875,8 +919,8 @@ public final class McpNodeService extends Service implements McpToolActions {
                 .put("screenAwake", new JSONObject().put("activeTasks", awakeTaskCount)
                         .put("activeOperations", agentScreenLease.activeOperations())
                         .put("requested", agentScreenLease.holdsScreen(SystemClock.elapsedRealtime()))
-                        .put("extendUnlockActive", agentScreenLease.extendsUnlock(SystemClock.elapsedRealtime()))
-                        .put("remainingExtendUnlockMs", agentScreenLease.remainingUnlockExtension(SystemClock.elapsedRealtime()))
+                        .put("extendUnlockActive", unlockExtensionRemaining() > 0)
+                        .put("remainingExtendUnlockMs", unlockExtensionRemaining())
                         .put("taskIdleTimeoutMs", AgentScreenLease.IDLE_MS)
                         .put("watchdogMs", AgentScreenLease.WATCHDOG_MS)
                         .put("remainingWatchdogMs", agentScreenLease.remainingScreenHold(SystemClock.elapsedRealtime()))
@@ -884,11 +928,11 @@ public final class McpNodeService extends Service implements McpToolActions {
                         .put("wakeLockHeld", agentScreenWakeLock != null && agentScreenWakeLock.isHeld())
                         .put("extendUnlock", ExtendUnlockControl.status(
                                 this,
-                                agentScreenLease.extendsUnlock(SystemClock.elapsedRealtime()),
-                                agentScreenLease.remainingUnlockExtension(SystemClock.elapsedRealtime()),
+                                unlockExtensionRemaining() > 0,
+                                unlockExtensionRemaining(),
                                 agentScreenLease.hasTaskLease(SystemClock.elapsedRealtime()),
                                 agentScreenLease.hasManualUnlockLease(SystemClock.elapsedRealtime())))
-                        .put("restoration", "Active tasks extend Android unlock timeout for 3 minutes without holding the screen bright between commands; individual Category 1 screen commands wake and hold the display only while running."))
+                        .put("restoration", "One owner authentication spans active work and updates; idle expires after 15 minutes; screen holds last only during operations."))
                 .put("toolCallCount", callCount);
         if (relayClient != null) {
             result.put("relay", relayClient.diagnostics());
@@ -933,6 +977,7 @@ public final class McpNodeService extends Service implements McpToolActions {
                 .put("capabilities", deviceCapabilities == null
                         ? new JSONObject()
                         : deviceCapabilities.status())
+                .put("temporaryUnlock", AgentUnlockControl.get(this).status())
                 .put("node", new JSONObject()
                         .put("endpoint", endpoint)
                         .put("remoteEndpoint", getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -1514,6 +1559,7 @@ public final class McpNodeService extends Service implements McpToolActions {
 
     @Override
     public JSONObject phoneLock(long callCount) throws JSONException {
+        AgentUnlockControl.get(this).revoke("explicit_lock");
         DevicePolicyManager policy = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
         ComponentName admin = new ComponentName(this, McpDeviceAdminReceiver.class);
         boolean adminActive = policy != null && policy.isAdminActive(admin);
@@ -1536,6 +1582,44 @@ public final class McpNodeService extends Service implements McpToolActions {
                 .put("toolCallCount", callCount);
     }
 
+    @Override public JSONObject phoneUnlock(JSONObject arguments, long callCount) throws JSONException {
+        String action = arguments.optString("action", "status");
+        AgentUnlockControl control = AgentUnlockControl.get(this);
+        if ("status".equals(action)) return control.status().put("toolCallCount", callCount);
+        if ("revoke".equals(action)) {
+            control.revoke("revoked_by_agent");
+            return control.status().put("toolCallCount", callCount);
+        }
+        if ("prepare".equals(action)) return control.status().put("toolCallCount", callCount);
+        if (!control.requestsAllowed()) return temporaryUnlockBlocked(control, "UNLOCK_DISABLED_BY_OWNER", callCount);
+        if ("request".equals(action) && control.needsAuthentication()) {
+            control.requestOwner();
+            return control.status().put("status", "pending_user_action").put("requiresUserAction", true)
+                    .put("toolCallCount", callCount);
+        }
+        RelayRequestScope.checkCurrent();
+        if (!control.active()) return temporaryUnlockBlocked(control, "UNLOCK_CONSENT_REQUIRED", callCount);
+        if (!"request".equals(action) && !"unlock".equals(action))
+            throw new CommandRuntime.CommandInputException("Unknown phone.unlock action");
+        phoneWake(callCount);
+        PowerManager.WakeLock hold = holdScreenForUnlock(15_000L);
+        boolean unlocked;
+        try { unlocked = control.tryUnlock(); }
+        finally { if (hold != null && hold.isHeld()) hold.release(); }
+        if (!unlocked) return temporaryUnlockBlocked(control, "UNLOCK_FAILED_OR_UNKNOWN", callCount);
+        return control.status().put("unlocked", true).put("toolCallCount", callCount);
+    }
+
+    private JSONObject temporaryUnlockBlocked(AgentUnlockControl control, String code, long callCount) throws JSONException {
+        boolean unknown = "UNLOCK_FAILED_OR_UNKNOWN".equals(code);
+        return control.status().put("isError", true).put("status", "blocked")
+                .put("error", new JSONObject().put("code", code)
+                        .put("message", "Owner authorization or manual unlock is required. Never ask the owner to send a PIN.")
+                        .put("retryable", false).put("executionState", "not_started"))
+                .put("unlockExecutionState", unknown ? "unknown" : "not_started")
+                .put("toolCallCount", callCount);
+    }
+
     @Override
     public synchronized JSONObject phoneExtendUnlock(JSONObject arguments, long callCount) throws JSONException {
         String action = arguments == null ? "extend" : arguments.optString("action", "extend");
@@ -1545,8 +1629,8 @@ public final class McpNodeService extends Service implements McpToolActions {
         if ("status".equals(action)) {
             return ExtendUnlockControl.status(
                     this,
-                    agentScreenLease.extendsUnlock(now),
-                    agentScreenLease.remainingUnlockExtension(now),
+                    unlockExtensionRemaining() > 0,
+                    unlockExtensionRemaining(),
                     agentScreenLease.hasTaskLease(now),
                     agentScreenLease.hasManualUnlockLease(now))
                     .put("action", "status")
@@ -1559,8 +1643,8 @@ public final class McpNodeService extends Service implements McpToolActions {
             refreshAgentScreenAwakeState();
             return ExtendUnlockControl.status(
                     this,
-                    agentScreenLease.extendsUnlock(now),
-                    agentScreenLease.remainingUnlockExtension(now),
+                    unlockExtensionRemaining() > 0,
+                    unlockExtensionRemaining(),
                     agentScreenLease.hasTaskLease(now),
                     agentScreenLease.hasManualUnlockLease(now))
                     .put("action", "release")
@@ -1574,8 +1658,8 @@ public final class McpNodeService extends Service implements McpToolActions {
         if (!ExtendUnlockControl.hasPermission(this)) {
             return ExtendUnlockControl.status(
                     this,
-                    agentScreenLease.extendsUnlock(now),
-                    agentScreenLease.remainingUnlockExtension(now),
+                    unlockExtensionRemaining() > 0,
+                    unlockExtensionRemaining(),
                     agentScreenLease.hasTaskLease(now),
                     agentScreenLease.hasManualUnlockLease(now))
                     .put("action", "extend")
@@ -1592,8 +1676,8 @@ public final class McpNodeService extends Service implements McpToolActions {
         refreshAgentScreenAwakeState();
         return ExtendUnlockControl.status(
                 this,
-                agentScreenLease.extendsUnlock(now),
-                agentScreenLease.remainingUnlockExtension(now),
+                unlockExtensionRemaining() > 0,
+                unlockExtensionRemaining(),
                 agentScreenLease.hasTaskLease(now),
                 agentScreenLease.hasManualUnlockLease(now))
                 .put("action", "extend")
@@ -2078,6 +2162,7 @@ public final class McpNodeService extends Service implements McpToolActions {
     }
 
     private void stopNode() {
+        AgentUnlockControl.get(this).revoke("node_stopped");
         nodeActive = false;
         stopAlertSound();
         stopRelay();
@@ -2236,6 +2321,7 @@ public final class McpNodeService extends Service implements McpToolActions {
                 .setContentIntent(pendingIntent)
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
+                .setOnlyAlertOnce(true)
                 .build();
     }
 
@@ -2643,7 +2729,6 @@ public final class McpNodeService extends Service implements McpToolActions {
                 .putString(KEY_RECENT, summary + "\n" + Instant.now())
                 .putLong(KEY_CALL_COUNT, callCount)
                 .apply();
-        updateNotification(summary);
     }
 
     private static JSONObject execFailure(

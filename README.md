@@ -153,11 +153,11 @@ flowchart LR
 
 ### 動態能力探索
 
-執行 `command_run`、建立 `task_create` 任務，或使用直接裝置工具時，`agent` 為必填字串，請填入呼叫模型實際已知的名稱與版本。首頁與 Pico UI 使用此欄位顯示當前模型；單次命令不必先建立任務，也不能省略型號。純能力探索及任務狀態查詢不要求先登記模型。
+`command_run`、`dev`、`task_create` 和直接裝置工具填 `agent`，供手機顯示模型名稱／版本。未知填 `unknown (model not exposed)`。能力探索與任務查詢可直接呼叫。
 
-不知道實際型號時，必須明填 `unknown (model not exposed)`，不可捏造。此欄位是自報的顯示資訊，並非身分驗證。更新 App 後，舊客戶端需要重新取得 MCP 工具結構。
+多步驟工作用 `task_create`，結束用 `task_update(completed/failed/cancelled)`。task 延長解鎖期限；螢幕只在畫面操作執行時保持亮起。單次命令可直接呼叫。
 
-PickPico 提供 18 個常用能力的完整參數，加上 12 個管理／探索入口，共 30 個頂層工具。其餘 38 個能力列在 command_run 的短索引；以 capability_status 精確取得參數與可用狀態，規格未變時可沿用。只有不確定能力時才搜尋，建議用 1–3 個保留動作意圖的英文關鍵詞，例如 calendar list、clipboard write。
+常用能力直接呼叫；其餘看 `command_run` 索引。缺參數用 `capability_status(id)`；找能力用 `capability_search`（中英文皆可）或 `capability_list`。搜尋已回傳 schema 就沿用，更新 App 後重新取得。
 
 ```text
 「看看手機畫面」
@@ -202,7 +202,7 @@ PickPico 提供 18 個常用能力的完整參數，加上 12 個管理／探索
 | 遠端連線 | 手機主動連線、固定能力網址、Wi-Fi／行動網路切換重連 |
 | 更新 | APK 下載、雜湊與簽章驗證、Android 安裝確認 |
 
-目前 Android source 版本：**0.16.76**（`versionCode 113`），支援 Android 8.0 以上的 `arm64-v8a` 裝置。
+Android 8.0+、`arm64-v8a`；版本見 `app/build.gradle`。
 
 ## HUMAN HELP
 

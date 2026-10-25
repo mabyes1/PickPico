@@ -18,6 +18,7 @@ import android.provider.Settings;
 import androidx.core.content.FileProvider;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -48,9 +49,12 @@ final class SelfUpdateManager {
 
     static JSONObject status(Context context, long callCount) {
         JSONObject state = SelfUpdateState.read(context);
+        PackageInfo current = currentPackage(context);
+        long currentVersionCode = current == null ? -1L : versionCode(current);
+        long candidateVersionCode = state.optLong("candidateVersionCode", -1L);
         if (state.optBoolean("running", false)
                 && !ACTIVE.get()
-                && isInFlightState(state)) {
+                && isInFlightState(state) && !shouldMarkInstalled(state, currentVersionCode, candidateVersionCode)) {
             SelfUpdateState.put(state, "status", "failed");
             SelfUpdateState.put(state, "running", false);
             SelfUpdateState.put(state, "interrupted", true);
@@ -62,9 +66,6 @@ final class SelfUpdateManager {
             }
             SelfUpdateState.write(context, state);
         }
-        PackageInfo current = currentPackage(context);
-        long currentVersionCode = current == null ? -1L : versionCode(current);
-        long candidateVersionCode = state.optLong("candidateVersionCode", -1L);
         if (shouldMarkInstalled(state, currentVersionCode, candidateVersionCode)) {
             SelfUpdateState.put(state, "status", "installed");
             SelfUpdateState.put(state, "running", false);
@@ -76,6 +77,7 @@ final class SelfUpdateManager {
             }
             SelfUpdateState.write(context, state);
         }
+        if ("installed".equals(state.optString("status"))) { state.remove("message"); state.remove("error"); state.remove("interrupted"); state.remove("confirmationNotification"); }
         SelfUpdateState.put(state, "active", ACTIVE.get());
         SelfUpdateState.put(state, "canRequestPackageInstalls", canRequestPackageInstalls(context));
         SelfUpdateState.put(state, "currentVersionName", current == null ? "unknown" : current.versionName);
@@ -100,19 +102,6 @@ final class SelfUpdateManager {
             SelfUpdateState.put(current, "started", false);
             SelfUpdateState.put(current, "alreadyRunning", true);
             return current;
-        }
-
-        if (!canRequestPackageInstalls(context)) {
-            JSONObject setup = SelfUpdateState.json("requires_setup", false);
-            SelfUpdateState.put(setup, "requiresSetup", true);
-            SelfUpdateState.put(setup, "setupAction", "allow_install_unknown_apps");
-            SelfUpdateState.put(setup, "url", url);
-            SelfUpdateState.put(setup, "expectedSha256", expectedSha256);
-            SelfUpdateState.put(setup, "updatedAt", Instant.now().toString());
-            SelfUpdateState.write(context, setup);
-            launchInstallSourceSettings(context);
-            SelfUpdateState.put(setup, "toolCallCount", callCount);
-            return setup;
         }
 
         if (!ACTIVE.compareAndSet(false, true)) {
@@ -300,9 +289,12 @@ final class SelfUpdateManager {
             SelfUpdateState.put(verified, "updatedAt", Instant.now().toString());
             SelfUpdateState.write(context, verified);
 
+            if (tryPairedAdbInstall(context, candidate)) return;
+
             Intent installIntent = buildInstallIntent(context, candidate);
             setPendingConfirmationIntent(installIntent);
             JSONObject ready = SelfUpdateState.read(context);
+            SelfUpdateState.put(ready, "installMode", "android_confirmation");
             SelfUpdateState.put(ready, "status", "pending_user_action");
             SelfUpdateState.put(ready, "running", false);
             SelfUpdateState.put(ready, "message", "APK verified. Tap the PickPico update notification to install.");
@@ -323,6 +315,24 @@ final class SelfUpdateManager {
             SelfUpdateState.write(context, failed);
             ACTIVE.set(false);
         }
+    }
+
+    static boolean tryPairedAdbInstall(Context context, File verifiedCandidate) throws Exception {
+        if (Settings.Global.getInt(context.getContentResolver(), DeveloperOptionsControl.WIFI_ADB, 0) == 0) return false;
+        PicoAdbManager manager = PicoAdbManager.get(context);
+        manager.refreshConnectionNow();
+        JSONObject connection = manager.status();
+        if (!connection.optBoolean("connected") && !(connection.optBoolean("paired") && connection.optBoolean("autoReconnectEnabled"))) return false;
+        JSONObject state = SelfUpdateState.read(context);
+        SelfUpdateState.put(state, "installMode", "paired_adb");
+        SelfUpdateState.write(context, state);
+        JSONObject result = manager.execute(new JSONObject().put("args", new JSONArray()
+                        .put("install").put("-r").put(verifiedCandidate.getCanonicalPath()))
+                .put("timeoutMs", 120000).put("maxOutputBytes", 4096), false, 0);
+        String code = result.optJSONObject("error") == null ? "" : result.optJSONObject("error").optString("code");
+        if ("busy".equals(code) || "picoadb_not_connected".equals(code)) return false;
+        if (!result.optBoolean("success")) throw new IllegalStateException("Paired ADB update failed: " + result.optString("output", result.optString("error")));
+        return true;
     }
 
     private static String download(Context context, String url, File target) throws Exception {

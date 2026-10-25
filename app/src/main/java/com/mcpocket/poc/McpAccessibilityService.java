@@ -36,7 +36,6 @@ import android.util.Base64;
 public final class McpAccessibilityService extends AccessibilityService {
     private static volatile McpAccessibilityService activeInstance;
     private static final UiObservationStore OBSERVATIONS = new UiObservationStore();
-
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
@@ -289,7 +288,7 @@ public final class McpAccessibilityService extends AccessibilityService {
         JSONObject snapshot = snapshot(service, arguments.optBoolean("includeInvisible", false));
         if (!snapshot.optBoolean("available")) return snapshot;
         int maxNodes = arguments.optInt("maxNodes", 200);
-        int maxDepth = arguments.optInt("maxDepth", 12);
+        int maxDepth = arguments.optInt("maxDepth", 30);
         int offset = arguments.optInt("offset", 0);
         boolean compact = arguments.optBoolean("compact", false);
         String query = arguments.optString("query", "").toLowerCase(java.util.Locale.ROOT);
@@ -305,10 +304,8 @@ public final class McpAccessibilityService extends AccessibilityService {
             if (matched++ < offset) continue;
             if (result.length() < maxNodes) result.put(compact ? UiObservationStore.compact(node) : node);
         }
-        // The observation always fingerprints the same visible tree, regardless
-        // of the caller's query, page size or detail preferences.
         JSONObject visible = arguments.optBoolean("includeInvisible", false) ? snapshot(service, false) : snapshot;
-        String observationId = OBSERVATIONS.record(fingerprint(visible), android.os.SystemClock.elapsedRealtime());
+        String observationId = OBSERVATIONS.record(visible, android.os.SystemClock.elapsedRealtime());
         JSONObject response = new JSONObject().put("available", true)
                 .put("packageName", snapshot.optString("packageName"))
                 .put("windowTitle", snapshot.optString("windowTitle"))
@@ -335,16 +332,11 @@ public final class McpAccessibilityService extends AccessibilityService {
                 .put("windowTitle", roots.get(0).title).put("windows", windows).put("nodes", nodes).put("truncated", counter.truncated);
     }
 
-    private static String fingerprint(JSONObject snapshot) {
-        try {
-            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(UiObservationStore.guardSnapshot(snapshot).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            return android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP);
-        } catch (java.security.NoSuchAlgorithmException | JSONException e) { throw new IllegalStateException(e); }
-    }
-
     private static void requireObservation(McpAccessibilityService service, JSONObject arguments) throws JSONException {
         if (arguments.has("observationId")) OBSERVATIONS.consume(arguments.getString("observationId"),
-                fingerprint(snapshot(service, false)), android.os.SystemClock.elapsedRealtime());
+                snapshot(service, false), arguments.has("selector") ? arguments.getJSONObject("selector")
+                        : arguments.has("direction") ? new JSONObject().put("scrollable", true) : null,
+                android.os.SystemClock.elapsedRealtime());
     }
 
     static synchronized JSONObject action(JSONObject arguments, long callCount) throws JSONException {
@@ -458,6 +450,9 @@ public final class McpAccessibilityService extends AccessibilityService {
     }
 
     private static McpAccessibilityService requireService() {
+        if (AgentUnlockActivity.ownerUiVisible) {
+            throw new CommandRuntime.CommandInputException("OWNER_SECURITY_UI: close temporary-unlock settings before Agent UI operations");
+        }
         McpAccessibilityService service = activeInstance;
         if (service == null) {
             throw new CommandRuntime.CommandInputException(
@@ -543,8 +538,8 @@ public final class McpAccessibilityService extends AccessibilityService {
                 .put("className", safe(node.getClassName()))
                 .put("packageName", safe(node.getPackageName()))
                 .put("viewId", safe(node.getViewIdResourceName()))
-                .put("text", safe(node.getText()))
-                .put("contentDescription", safe(node.getContentDescription()))
+                .put("text", node.isPassword() ? "" : safe(node.getText()))
+                .put("contentDescription", node.isPassword() ? "" : safe(node.getContentDescription()))
                 .put("visible", node.isVisibleToUser())
                 .put("enabled", node.isEnabled())
                 .put("clickable", node.isClickable())

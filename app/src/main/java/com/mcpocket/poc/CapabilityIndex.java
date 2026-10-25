@@ -26,14 +26,14 @@ final class CapabilityIndex {
     }
     static String label(String id) {
         switch (id) {
-            case "guide.get": return "Read an operation guide; guideId=picoadb.connect: toggle Developer options and Wi-Fi ADB with direct controls or PICO UI, retaining pairing";
+            case "guide.get": return "Read guideId: picoadb.connect, app.operate, ui.find_and_fill, ui.recover";
             case "node.info": return "Device and connection information";
             case "phone.status": return "Battery, network and storage";
-            case "picoadb.status": return "Wireless Debugging, saved pairing and direct-control authorization; ADB off: guide.get(picoadb.connect) explains direct toggles or first-time PICO UI setup";
+            case "picoadb.status": return "ADB connection, pairing and systemControl; setup guide: guide.get(picoadb.connect)";
             case "picoadb.discover": return "Scan for Wireless Debugging endpoints";
             case "picoadb.battery_diagnostics": return "Collect full privileged battery diagnostics";
             case "picoadb.shell": return "Run an ADB shell command with Android shell access";
-            case "picoadb.exec": return "Run ADB commands: push, pull, install, shell and debugging";
+            case "picoadb.exec": return "ADB push/pull/install/shell; self-update: app.update_latest";
             case "picoadb.set_enabled": return "Toggle Developer options and Wi-Fi ADB without opening Settings; requires one-time picoadb.authorize_control";
             case "picoadb.authorize_control": return "Grant direct Developer options control once through paired ADB; permission persists when ADB is off";
             case "capability.list": return "All capability names and availability";
@@ -41,6 +41,7 @@ final class CapabilityIndex {
             case "policy.status": return "Local approval policy";
             case "phone.ring": return "Start or stop a find-phone ring";
             case "phone.lock": return "Lock the screen";
+            case "phone.unlock": return "Fingerprint once per work session; activity renews unlock across updates";
             case "phone.wake": return "Wake display; does not unlock or navigate";
             case "phone.home": return "Wake, request system unlock, then go Home";
             case "phone.extend_unlock": return "Extend unlock timeout so the phone stays unlocked when screen turns off";

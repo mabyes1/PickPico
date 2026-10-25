@@ -7,8 +7,9 @@ import java.time.Instant;
 
 /**
  * Records how far apart relay heartbeat ticks really are. The timer is meant to fire
- * every few seconds; a long gap means the process was frozen (Doze, standby bucket,
- * CPU suspend) rather than the relay or network misbehaving.
+ * every few seconds; a long gap shows that the timer did not run on schedule.
+ * CPU suspend, process freezing, scheduling stalls or a blocked heartbeat worker
+ * can cause this; the gap alone does not identify which one happened.
  */
 final class HeartbeatGapTracker {
     static final long LONG_GAP_MS = 30_000L;

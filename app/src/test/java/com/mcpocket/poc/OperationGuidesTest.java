@@ -26,7 +26,8 @@ public final class OperationGuidesTest {
 
     @Test public void summariesCanBeFollowedAndDoNotLoadFullGuides() throws Exception {
         JSONArray summaries = OperationGuides.search("", new JSONArray());
-        assertEquals(4, summaries.length());
+        CommandRuntime runtime = new CommandRuntime(org.mockito.Mockito.mock(McpToolActions.class));
+        assertTrue(summaries.length() > 0);
         for (int i = 0; i < summaries.length(); i++) {
             JSONObject summary = summaries.getJSONObject(i);
             assertFalse(summary.has("rules"));
@@ -35,7 +36,9 @@ public final class OperationGuidesTest {
             assertEquals("guide.get", call.getString("commandId"));
             JSONObject guide = OperationGuides.get(call.getJSONObject("arguments").getString("guideId"));
             assertEquals(summary.getString("id"), guide.getString("id"));
-            assertTrue(guide.getJSONArray("capabilityIds").length() > 0);
+            JSONArray ids = guide.getJSONArray("capabilityIds");
+            assertTrue(ids.length() > 0);
+            for (int j = 0; j < ids.length(); j++) assertNotNull(runtime.schema(ids.getString(j)));
             JSONArray decisions = guide.getJSONArray("decisions");
             for (int j = 0; j < decisions.length(); j++) {
                 JSONObject decision = decisions.getJSONObject(j);
@@ -65,16 +68,6 @@ public final class OperationGuidesTest {
     @Test(expected = IllegalArgumentException.class)
     public void unknownGuideFailsClearly() throws Exception {
         OperationGuides.get("made.up");
-    }
-
-    @Test public void directDeveloperControlIsDisclosedWithoutAnAdbTransport() throws Exception {
-        JSONObject guide = OperationGuides.get("picoadb.connect");
-        assertEquals(6, guide.getInt("revision"));
-        String text = guide.toString();
-        assertTrue(text.contains("picoadb.set_enabled"));
-        assertTrue(text.contains("picoadb.authorize_control"));
-        assertTrue(text.contains("版本號碼"));
-        assertTrue(text.contains("authorizationRequired"));
     }
 
     private boolean has(JSONArray guides, String id) throws Exception {

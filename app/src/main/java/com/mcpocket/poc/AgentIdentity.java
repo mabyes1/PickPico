@@ -5,9 +5,7 @@ import org.json.JSONObject;
 
 /** Request-local display identity. This is self-reported metadata, not authentication. */
 final class AgentIdentity implements AutoCloseable {
-    static final String DESCRIPTION = "Required: your actual model name/version for the phone UI. "
-            + "Use the model identity exposed by your runtime, not just a client/app name. "
-            + "If the model is not exposed, explicitly use 'unknown (model not exposed)'; never invent a model.";
+    static final String DESCRIPTION = "Model name/version shown on the phone; if unavailable, use 'unknown (model not exposed)'.";
     private static final ThreadLocal<String> CURRENT = new ThreadLocal<>();
     private final String previous;
 
@@ -37,9 +35,7 @@ final class AgentIdentity implements AutoCloseable {
 
     private static CommandRuntime.CommandInputException invalid() {
         return new CommandRuntime.CommandInputException(
-                "agent is required: supply a non-blank string (1-160 characters) containing your actual "
-                        + "model name/version for the phone UI. If unavailable, explicitly use "
-                        + "'unknown (model not exposed)'; do not invent one.");
+                "agent is required: model name/version (1-160 visible characters), or 'unknown (model not exposed)'.");
     }
 
     static JSONObject schema() throws JSONException {

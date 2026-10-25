@@ -126,7 +126,6 @@ public final class DashboardActivity extends LocalizedActivity {
     private String pulseRecentKey = "";
     private LinearLayout pulseAttention;
     private TextView pulseAttentionTitle, pulseAttentionDetail, pulseAction;
-    private String pulseActionKind = "";
     private volatile int pulseAvailable = -1;
     private volatile boolean pulseCounting;
     private long pulseCountAt;
@@ -652,13 +651,6 @@ public final class DashboardActivity extends LocalizedActivity {
         pulseAction.setTag(R.id.theme_text_role, null);
         pulseAction.setTextColor(Color.luminance(buttonColor) > .35 ? Color.rgb(25, 27, 30) : Color.WHITE);
         pulseAction.setElevation(dp(3));
-        pulseAction.setOnClickListener(v -> {
-            if ("help".equals(pulseActionKind)) openLatestHumanHelp();
-            else if ("start".equals(pulseActionKind)) startNode();
-            else if ("connection".equals(pulseActionKind)) showPage(PAGE_REMOTE);
-            else if ("update".equals(pulseActionKind)) showPage(PAGE_SETTINGS);
-            else openActivityPage();
-        });
         pulseAttention.addView(pulseAction, new LinearLayout.LayoutParams(dp(92), dp(42)));
         pulseAttention.setVisibility(View.GONE);
         root.addView(pulseAttention, cardParams(12));
@@ -1025,6 +1017,10 @@ public final class DashboardActivity extends LocalizedActivity {
                 this::showApprovalModeDialog);
         settingsApprovalState = rowState(approval, getString(R.string.ui_auto_approve), GREEN);
         root.addView(approval, cardParams(7));
+
+        root.addView(settingsRow("Agent 暫時解鎖",
+                "指紋驗證一次，工作期間自動接續",
+                () -> startActivity(new Intent(this, AgentUnlockActivity.class))), cardParams(7));
 
         TextView connectionHeading = sectionLabel(getString(R.string.ui_agent_connection));
         connectionHeading.setPadding(0, dp(20), 0, dp(7));
@@ -2181,20 +2177,28 @@ public final class DashboardActivity extends LocalizedActivity {
         }
         setTextIfChanged(pulseCapabilities, running ? (pulseAvailable < 0 ? getString(R.string.ui_checking_ncapabilities) : pulseAvailable + getString(R.string.ui_capabilities_navailable)) : getString(R.string.ui_capabilities_npaused));
         refreshPulseRecents();
-        pulseActionKind = state.action;
-        if (pulseActionKind.isEmpty() && state.mode.equals("idle")) {
+        String action = state.action;
+        if (action.isEmpty() && state.mode.equals("idle")) {
             JSONObject update = SelfUpdateManager.status(this, 0);
             if (update.optString("status").equals("pending_user_action")) {
-                pulseActionKind = "update";
+                action = "update";
                 state.actionTitle = getString(R.string.ui_your_update_is_ready);
                 state.actionDetail = getString(R.string.ui_finish_installing_the_verified_pickpico_update);
                 state.button = getString(R.string.ui_view_update);
             }
         }
-        pulseAttention.setVisibility(pulseActionKind.isEmpty() ? View.GONE : View.VISIBLE);
+        pulseAttention.setVisibility(action.isEmpty() ? View.GONE : View.VISIBLE);
         setTextIfChanged(pulseAttentionTitle, state.actionTitle);
         setTextIfChanged(pulseAttentionDetail, state.actionDetail);
         setTextIfChanged(pulseAction, state.button + "  →");
+        final String actionKind = action;
+        pulseAction.setOnClickListener(v -> {
+            if ("help".equals(actionKind)) openLatestHumanHelp();
+            else if ("start".equals(actionKind)) startNode();
+            else if ("connection".equals(actionKind)) showPage(PAGE_REMOTE);
+            else if ("update".equals(actionKind)) checkOrInstallUpdate();
+            else openActivityPage();
+        });
     }
 
     private void refreshStatus() {

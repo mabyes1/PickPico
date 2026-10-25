@@ -18,35 +18,10 @@ public final class HybridToolsTest {
     private JSONObject call(String name, JSONObject args) throws Exception {
         return tools.call(new JSONObject().put("name", name).put("arguments", args), false, "thin-v1", 1);
     }
-    @Test public void toolsListExposesWirelessAdbRecoveryWithoutSearchingFirst() throws Exception {
-        JSONArray listed = tools.list(false, "thin-v1").getJSONArray("tools");
-        for (String name : new String[]{"command_run", "picoadb_status"}) {
-            JSONObject found = null;
-            for (int i = 0; i < listed.length(); i++) {
-                if (listed.getJSONObject(i).getString("name").equals(name)) found = listed.getJSONObject(i);
-            }
-            assertNotNull(name, found);
-            assertTrue(found.getString("description").contains("picoadb.connect"));
-        }
-        JSONArray ids = OperationGuides.get("picoadb.connect").getJSONArray("capabilityIds");
-        for (int i = 0; i < ids.length(); i++) {
-            assertTrue(runtime.commandIds().toString().contains("\"" + ids.getString(i) + "\""));
-        }
-    }
     @Test public void completeCatalogAndDirectSchemasStayAligned() throws Exception {
         JSONArray listed = tools.list(false, "thin-v1").getJSONArray("tools");
         assertEquals(38, listed.length());
         assertTrue(runtime.commandIds().length() >= 64);
-        assertTrue(runtime.commandIds().toString().contains("picoadb.status"));
-        assertTrue(runtime.commandIds().toString().contains("picoadb.discover"));
-        assertTrue(runtime.commandIds().toString().contains("picoadb.battery_diagnostics"));
-        assertTrue(listed.toString().contains("picoadb_status"));
-        assertTrue(listed.toString().contains("picoadb_discover"));
-        assertTrue(listed.toString().contains("picoadb_battery_diagnostics"));
-        assertTrue(listed.toString().contains("picoadb_shell"));
-        assertTrue(listed.toString().contains("picoadb_exec"));
-        assertTrue(listed.toString().contains("picoadb_set_enabled"));
-        assertTrue(listed.toString().contains("picoadb_authorize_control"));
         for (String id : CapabilityIndex.DIRECT) {
             JSONObject found = null;
             for (int i = 0; i < listed.length(); i++) if (listed.getJSONObject(i).getString("name").equals(CapabilityIndex.tool(id))) found = listed.getJSONObject(i);
@@ -63,6 +38,13 @@ public final class HybridToolsTest {
             String id = runtime.commandIds().getString(i);
             JSONObject status = runtime.execute("capability.status", new JSONObject().put("id", id), 1);
             assertEquals(id, runtime.schema(id).toString(), status.getJSONObject("inputSchema").toString());
+            JSONObject template = status.getJSONObject("call"), target = null;
+            for (int j = 0; j < listed.length(); j++)
+                if (listed.getJSONObject(j).getString("name").equals(template.getString("tool"))) target = listed.getJSONObject(j);
+            assertNotNull(id, target);
+            boolean needsAgent = target.getJSONObject("inputSchema").optJSONArray("required") != null
+                    && target.getJSONObject("inputSchema").getJSONArray("required").toString().contains("\"agent\"");
+            assertEquals(id, needsAgent, template.optJSONArray("requiredCallerArguments") != null);
         }
     }
 

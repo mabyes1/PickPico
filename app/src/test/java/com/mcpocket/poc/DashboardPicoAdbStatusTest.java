@@ -61,6 +61,30 @@ public final class DashboardPicoAdbStatusTest {
         }
     }
 
+    @Test public void homeUpdateActionInstallsTheCandidateInsteadOfOpeningActivityHistory() throws Exception {
+        JSONObject update = new JSONObject().put("status", "pending_user_action");
+        HomePulse.Snapshot state = new HomePulse.Snapshot();
+        state.agent = state.agentState = state.flow = state.connection = "";
+        try (var updates = mockStatic(SelfUpdateManager.class);
+             var pulse = mockStatic(HomePulse.class, CALLS_REAL_METHODS)) {
+            updates.when(() -> SelfUpdateManager.status(any(), anyLong())).thenReturn(update);
+            updates.when(() -> SelfUpdateManager.hasInstallableCandidate(any())).thenReturn(true);
+            updates.when(() -> SelfUpdateManager.installStagedFromForeground(any())).thenReturn(update);
+            pulse.when(() -> HomePulse.snapshot(any(android.content.Context.class), anyBoolean(), anyBoolean(), anyString(), any(), anyLong())).thenReturn(state);
+            try (var controller = Robolectric.buildActivity(DashboardActivity.class).create()) {
+                DashboardActivity activity = controller.get();
+                ReflectionHelpers.setField(activity, "pulseCounting", true);
+                ReflectionHelpers.callInstanceMethod(activity, "refreshPulse",
+                        ReflectionHelpers.ClassParameter.from(boolean.class, true),
+                        ReflectionHelpers.ClassParameter.from(boolean.class, true),
+                        ReflectionHelpers.ClassParameter.from(String.class, "connected"),
+                        ReflectionHelpers.ClassParameter.from(int.class, 68));
+                view(activity, "pulseAction").performClick();
+                updates.verify(() -> SelfUpdateManager.installStagedFromForeground(activity));
+            }
+        }
+    }
+
     private static TextView view(DashboardActivity activity, String field) {
         return ReflectionHelpers.getField(activity, field);
     }

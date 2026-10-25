@@ -494,7 +494,7 @@ public final class McpNotificationListenerService extends NotificationListenerSe
                     .toString();
         } catch (Exception ignored) {
         }
-        return new JSONObject()
+        JSONObject result = new JSONObject()
                 .put("key", sbn.getKey())
                 .put("packageName", sbn.getPackageName())
                 .put("appLabel", appLabel)
@@ -511,6 +511,18 @@ public final class McpNotificationListenerService extends NotificationListenerSe
                 .put("category", notification == null || notification.category == null
                         ? JSONObject.NULL
                         : notification.category);
+        if (notification != null) {
+            result.put("channelId", notification.getChannelId())
+                    .put("onlyAlertOnce", (notification.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0);
+            if (context.getPackageName().equals(sbn.getPackageName())) {
+                NotificationManager manager = context.getSystemService(NotificationManager.class);
+                android.app.NotificationChannel channel = manager.getNotificationChannel(notification.getChannelId());
+                if (channel != null) result.put("channelImportance", channel.getImportance())
+                        .put("channelSoundEnabled", channel.getSound() != null)
+                        .put("channelVibrationEnabled", channel.shouldVibrate());
+            }
+        }
+        return result;
     }
 
     private static String chars(CharSequence value) {

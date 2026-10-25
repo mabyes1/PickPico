@@ -247,6 +247,15 @@ final class CommandRuntime {
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.phoneHome(callCount));
 
+        register("phone.unlock",
+                "request opens Android fingerprint authentication once per work session. Commands and task activity renew a 15-minute idle window across updates; no PIN is stored. unlock uses the session; status/prepare read it; revoke ends it.",
+                "phone", "security_action", true,
+                new JSONObject().put("type", "object").put("properties", new JSONObject()
+                        .put("action", new JSONObject().put("type", "string").put("default", "status")
+                                .put("enum", new JSONArray().put("status").put("request").put("unlock").put("revoke").put("prepare"))))
+                        .put("additionalProperties", false),
+                (arguments, callCount) -> actions.phoneUnlock(arguments, callCount));
+
         register(
                 "phone.extend_unlock",
                 "Temporarily extend Android's lock-after-screen-off timeout (and prevent instant power-button lock) so the phone stays unlocked even when the display turns off, or release/inspect the lease. Requires WRITE_SECURE_SETTINGS and an unlocked phone when extending.",
@@ -1110,7 +1119,7 @@ final class CommandRuntime {
                 .put("guides", exactId.isEmpty() ? OperationGuides.search(query, new JSONArray()) : new JSONArray())
                 .put("discoveryHint",
                         result.length() == 0 ? "Use capability_list for the complete index; then capability_status(id)."
-                                : "Prefer direct tools. capability_status(id) returns the exact schema; reuse until schemaVersion changes.");
+                                : "Use the returned tool and inputSchema; missing schema: capability_status(id).");
     }
 
     JSONArray commandIds() { return new JSONArray(commands.keySet()); }
@@ -1476,6 +1485,8 @@ final class CommandRuntime {
     }
 
     private boolean requiresApproval(Command command) {
+        // Android owner authentication supplies consent; approval modes cannot grant it.
+        if ("phone.unlock".equals(command.id)) return false;
         if (!command.sideEffect || "human.help".equals(command.id)) {
             return false;
         }
@@ -1525,7 +1536,7 @@ final class CommandRuntime {
         JSONObject args = new JSONObject();
         if ("command_run".equals(call.getString("tool"))) args.put("commandId", capabilityId).put("arguments", new JSONObject());
         else if ("capability_status".equals(call.getString("tool"))) args.put("id", capabilityId);
-        if (CapabilityIndex.DIRECT.contains(capabilityId) || "command_run".equals(call.getString("tool")))
+        if (McpToolRegistry.requiresAgent(call.getString("tool")))
             call.put("requiredCallerArguments", new JSONArray().put("agent"));
         call.put("arguments", args).put("template", true);
         return result.put("call", call);
@@ -1899,7 +1910,7 @@ final class CommandRuntime {
                                 .put("type", "integer")
                                 .put("minimum", 1)
                                 .put("maximum", 30)
-                                .put("default", 12))
+                                .put("default", 30))
                         .put("includeInvisible", new JSONObject()
                                 .put("type", "boolean")
                                 .put("default", false)))
@@ -1934,9 +1945,9 @@ final class CommandRuntime {
                         .put("observationId", observationSchema())
                         .put("selector", uiSelectorSchema())
                         .put("focused", new JSONObject().put("type", "boolean").put("default", false)
-                                .put("description", "Use the visually focused input connection without a selector, Android 13+. Capture after focusing; requires screen observationId and textMode, disallows append."))
+                                .put("description", "Android 13+: capture after focusing, then use screen observationId + textMode; omit selector/append."))
                         .put("textMode", new JSONObject().put("type", "string").put("enum", new JSONArray().put("insert").put("replace"))
-                                .put("description", "Focused input only: insert at cursor/selection, or replace all field text. Verify after dispatch; editor acceptance is not guaranteed."))
+                                .put("description", "focused=true: insert at cursor/selection, or replace the whole field."))
                         .put("text", new JSONObject()
                                 .put("type", "string")
                                 .put("maxLength", 8192))
@@ -1989,7 +2000,7 @@ final class CommandRuntime {
 
     private static JSONObject observationSchema() throws JSONException {
         return new JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 100)
-                .put("description", "Selector/global actions: latest ui_inspect observationId. Point/swipe/focused-input: latest screen_capture observationId, valid for one action within 60s. Observe again after each action.");
+                .put("description", "One action per ID: ui_inspect for selector/global; screen_capture for point/swipe/focused input (60s). Observe again to verify.");
     }
 
     static JSONObject notificationDismissSchema() throws JSONException {

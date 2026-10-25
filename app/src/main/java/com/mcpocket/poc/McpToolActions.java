@@ -5,6 +5,10 @@ import org.json.JSONObject;
 
 /** Android-facing actions that can be exposed as MCP tools. */
 interface McpToolActions {
+
+    default JSONObject phoneUnlock(JSONObject arguments, long callCount) throws JSONException {
+        return unsupported("phone.unlock", callCount);
+    }
     default void onAgentCommandDispatched(String commandId, String agent) {
     }
 

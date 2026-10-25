@@ -35,6 +35,11 @@ final class AndroidCapabilityRegistry {
                     .put("reason", "Hyper Mode is off");
         }
 
+        if ("phone.unlock".equals(commandId)) {
+            return result.put("available", true).put("state", "available")
+                    .put("temporaryUnlock", AgentUnlockControl.get(context).status());
+        }
+
         if (commandId.startsWith("picoadb.")) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
                 return result

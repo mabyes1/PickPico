@@ -12,19 +12,53 @@ import org.json.JSONObject;
 final class UiObservationStore {
     private static final long MAX_AGE_MS = 120_000L;
     private final LinkedHashMap<String, Observation> observations = new LinkedHashMap<>();
-    synchronized String record(String fingerprint, long now) {
+    synchronized String record(JSONObject snapshot, long now) {
         String id = "ui-" + UUID.randomUUID();
-        observations.put(id, new Observation(fingerprint, now));
+        observations.put(id, new Observation(snapshot, now));
         while (observations.size() > 16) observations.remove(observations.keySet().iterator().next());
         return id;
     }
-    synchronized void consume(String id, String fingerprint, long now) {
+    synchronized void consume(String id, JSONObject snapshot, JSONObject selector, long now) throws JSONException {
         Observation observation = observations.remove(id);
         if (observation == null || now < observation.at || now - observation.at > MAX_AGE_MS
-                || !observation.fingerprint.equals(fingerprint))
+                || !guard(observation.snapshot, selector).equals(guard(snapshot, selector)))
             throw new CommandRuntime.CommandInputException("STALE_OBSERVATION: call ui_inspect and choose a current target; no action was performed");
     }
-    /** The passive Pico orb changes on every tool call; it is not the app being operated. */
+    private static String guard(JSONObject snapshot, JSONObject selector) throws JSONException {
+        JSONObject guarded = guardSnapshot(snapshot);
+        if (selector == null) return new JSONObject(guarded.toString()).put("nodes", new JSONArray()).toString();
+        JSONArray nodes = guarded.getJSONArray("nodes"), matches = new JSONArray();
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject node = nodes.getJSONObject(i);
+            boolean match = true;
+            for (String key : new String[]{"path", "viewId", "text", "contentDescription", "className"})
+                if (!selector.optString(key).isEmpty() && !selector.optString(key).equals(node.optString(key))) match = false;
+            if (selector.optBoolean("scrollable") && !node.optBoolean("scrollable")) match = false;
+            if (match) matches.put(node);
+        }
+        int instance = selector.optInt("instance", 0);
+        if ((!selector.has("instance") && matches.length() != 1) || instance < 0 || instance >= matches.length())
+            throw new CommandRuntime.CommandInputException("STALE_OBSERVATION: target missing or ambiguous; inspect again");
+        String path = matches.getJSONObject(instance).getString("path");
+        JSONArray target = new JSONArray();
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject node = nodes.getJSONObject(i);
+            String candidate = node.getString("path");
+            if (candidate.equals(path) || candidate.startsWith(path + "/") || path.startsWith(candidate + "/")) {
+                JSONObject identity = new JSONObject(node.toString());
+                identity.remove("bounds"); identity.remove("focused");
+                target.put(identity);
+            }
+        }
+        JSONArray windows = new JSONArray();
+        for (int i = 0; i < guarded.getJSONArray("windows").length(); i++) {
+            JSONObject window = new JSONObject(guarded.getJSONArray("windows").getJSONObject(i).toString());
+            if (window.optInt("type") == 2 && !path.startsWith("w" + window.optInt("id") + "/")) continue;
+            window.remove("layer"); windows.put(window);
+        }
+        return new JSONObject(guarded.toString()).put("nodes", target).put("windows", windows).toString();
+    }
+    /** Passive system bars and overlays change independently of the target app. */
     static JSONObject guardSnapshot(JSONObject snapshot) throws JSONException {
         JSONArray windows = snapshot.optJSONArray("windows");
         if (windows == null) return snapshot;
@@ -32,8 +66,7 @@ final class UiObservationStore {
         JSONArray guardedWindows = new JSONArray();
         for (int i = 0; i < windows.length(); i++) {
             JSONObject window = windows.getJSONObject(i);
-            if (i > 0 && window.optInt("type") == 3
-                    && "com.mcpocket.poc".equals(window.optString("packageName"))
+            if (i > 0 && (window.optInt("type") == 3 || window.optInt("type") == -1)
                     && !window.optBoolean("active") && !window.optBoolean("focused")) {
                 ignored.add(window.getInt("id"));
             } else guardedWindows.put(window);
@@ -71,7 +104,7 @@ final class UiObservationStore {
                 || node.optBoolean("scrollable") || node.optBoolean("longClickable");
     }
     private static final class Observation {
-        final String fingerprint; final long at;
-        Observation(String fingerprint, long at) { this.fingerprint = fingerprint; this.at = at; }
+        final JSONObject snapshot; final long at;
+        Observation(JSONObject snapshot, long at) { this.snapshot = snapshot; this.at = at; }
     }
 }

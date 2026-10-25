@@ -88,6 +88,7 @@ final class McpocketPolicySettings {
                         .put("yolo", APPROVAL_YOLO.equals(approval))
                         .put("meaning", approvalMeaning(approval)))
                 .put("osBoundariesStillApply", true)
+                .put("temporaryUnlock", AgentUnlockControl.get(context).status())
                 .put("toolCallCount", callCount);
     }
 

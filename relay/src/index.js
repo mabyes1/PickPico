@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { deliveryAckTimeoutMs, pendingEntriesForSocket, selectHealthiestSocket } from "./socket-health.js";
 import { offlineResult } from "./offline-result.js";
+import { sendWake } from "./push-wake.js";
 import { oauthFetch } from "./oauth.js";
 import { GRANT_HEADER, grantActive, handleNodeOAuth, cleanupOAuth } from "./oauth-node.js";
 
@@ -150,6 +151,8 @@ export class NodeRelay extends DurableObject {
     this.ctx = ctx;
     this.env = env;
     this.pending = new Map();
+    this.wakeInFlight = null;
+    this.readyWaiters = new Set();
   }
 
   async fetch(request) {
@@ -193,6 +196,7 @@ export class NodeRelay extends DurableObject {
         lastDisconnectAt: lastDisconnect.disconnectedAt || null,
         disconnectReason: lastDisconnect.reason || null,
         pendingRequests: this.pending.size,
+        push: await this.ctx.storage.get("pushStatus") || { configured: false },
       });
     }
     if (url.pathname.endsWith("/mcp")) {
@@ -258,11 +262,27 @@ export class NodeRelay extends DurableObject {
     // the final end-to-end proof that the phone received this MCP request.
     // A suspended phone cannot send heartbeats (its timers stop with the CPU), yet an inbound
     // frame wakes it. So heartbeat age only ranks sockets here; it never rejects one.
-    const socket = selectHealthiestSocket(
+    let socket = selectHealthiestSocket(
       sockets,
       (candidate) => this.socketHeartbeatAgeMs(candidate),
       Number.MAX_SAFE_INTEGER,
     );
+    // Wake before dispatch, so recovery never retries an action whose result
+    // was lost. Only authorized MCP requests reach here. Do not wake for schema
+    // discovery/background polling: high-priority pushes represent actual work.
+    if (!socket || this.socketHeartbeatAgeMs(socket) > 15_000
+        || socket.deserializeAttachment?.()?.interactive !== true) {
+      let rpc;
+      try { rpc = await request.clone().json(); } catch (_) { }
+      const wakeStarted = Date.now();
+      if ((rpc?.method === "tools/call" || rpc?.method === "initialize") && await this.wakePhone()) {
+        const pushStatus = await this.ctx.storage.get("pushStatus") || {};
+        // During the cooldown, a heartbeat after the existing wake is enough;
+        // do not make every follow-up command wait for another 10-second tick.
+        const readySince = Math.min(wakeStarted, pushStatus.lastSentAtMs || wakeStarted);
+        socket = await this.waitForReadySocket(20_000, readySince);
+      }
+    }
     if (!socket) {
       let rpc;
       try { rpc = await request.json(); } catch { return json({ error: "node_offline" }, 503, corsHeaders()); }
@@ -349,12 +369,21 @@ export class NodeRelay extends DurableObject {
     });
   }
 
-  webSocketMessage(ws, message) {
+  async webSocketMessage(ws, message) {
     if (typeof message !== "string") return;
     let payload;
     try {
       payload = JSON.parse(message);
     } catch (_) {
+      return;
+    }
+    if (payload?.type === "push_register") {
+      const token = payload.token;
+      if (typeof token !== "string" || token.length < 20 || token.length > 4096) return;
+      await this.ctx.storage.put("pushToken", token);
+      await this.ctx.storage.put("pushStatus", { configured: !!this.env.FCM_SERVICE_ACCOUNT,
+        registered: true, registeredAt: new Date().toISOString() });
+      ws.send(JSON.stringify({ type: "push_registered", enabled: !!this.env.FCM_SERVICE_ACCOUNT }));
       return;
     }
     if (payload?.type === "ping" && typeof payload.nonce === "string" && payload.nonce) {
@@ -363,9 +392,11 @@ export class NodeRelay extends DurableObject {
         ...attachment,
         role: "node",
         lastHeartbeatAt: Date.now(),
+        interactive: typeof payload.interactive === "boolean" ? payload.interactive : attachment.interactive,
       });
       try {
         ws.send(JSON.stringify({ type: "pong", nonce: payload.nonce, serverTime: Date.now() }));
+        for (const ready of this.readyWaiters) ready(ws);
       } catch (_) {
       }
       return;
@@ -423,6 +454,38 @@ export class NodeRelay extends DurableObject {
 
   nodeSockets() {
     return this.ctx.getWebSockets("node");
+  }
+
+  async wakePhone() {
+    if (this.wakeInFlight) return this.wakeInFlight;
+    this.wakeInFlight = (async () => {
+      const status = await this.ctx.storage.get("pushStatus") || {};
+      // Coalesce concurrent requests and cap retries without producing a stream
+      // of notifications when the phone is offline.
+      if (status.lastSentAtMs && Date.now() - status.lastSentAtMs < 15_000) return true;
+      const token = await this.ctx.storage.get("pushToken");
+      const result = await sendWake(this.env, token, crypto.randomUUID());
+      console.log("push_wake", JSON.stringify({ ...result, registered: !!token }));
+      if (result.unregistered) await this.ctx.storage.delete("pushToken");
+      await this.ctx.storage.put("pushStatus", { ...status,
+        configured: !!this.env.FCM_SERVICE_ACCOUNT, registered: !!token && !result.unregistered,
+        lastAttemptAt: new Date().toISOString(), lastResult: result.reason,
+        ...(result.sent ? { lastSentAtMs: Date.now() } : {}),
+      });
+      return result.sent;
+    })();
+    try { return await this.wakeInFlight; } finally { this.wakeInFlight = null; }
+  }
+
+  waitForReadySocket(timeoutMs, sinceMs = 0) {
+    const current = selectHealthiestSocket(this.nodeSockets().filter(s =>
+      Number(s.deserializeAttachment?.()?.lastHeartbeatAt) >= sinceMs), s => this.socketHeartbeatAgeMs(s), HEARTBEAT_FRESH_MS);
+    if (current) return Promise.resolve(current);
+    return new Promise(resolve => {
+      const finish = socket => { clearTimeout(timer); this.readyWaiters.delete(finish); resolve(socket); };
+      const timer = setTimeout(() => finish(null), timeoutMs);
+      this.readyWaiters.add(finish);
+    });
   }
 
   socketHeartbeatAgeMs(socket) {
