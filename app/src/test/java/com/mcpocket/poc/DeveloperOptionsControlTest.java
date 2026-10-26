@@ -58,10 +58,34 @@ public class DeveloperOptionsControlTest {
         assertTrue(app.getSharedPreferences("picoadb_state", 0).getBoolean("paired", false));
         assertEquals("keep", app.getSharedPreferences("picoadb_state", 0).getString("last_pair_at", ""));
     }
-    @Test public void lockedPhoneCannotOpenADebuggingChannel() {
+    @Test public void existingOwnerPermissionWorksWithoutWakingThePhone() throws Exception {
         Application app = RuntimeEnvironment.getApplication();
         shadowOf(app).grantPermissions(DeveloperOptionsControl.PERMISSION);
         shadowOf((KeyguardManager) app.getSystemService(Application.KEYGUARD_SERVICE)).setKeyguardLocked(true);
-        assertThrows(CommandRuntime.CommandInputException.class, () -> DeveloperOptionsControl.setEnabled(app, true));
+        assertTrue(DeveloperOptionsControl.setEnabled(app, true).getBoolean("verified"));
     }
+    @Test public void networkLossRecoversButManualOffRemainsOff() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        shadowOf(app).grantPermissions(DeveloperOptionsControl.PERMISSION);
+        android.content.Context c = org.mockito.Mockito.spy(new android.content.ContextWrapper(app));
+        var networks = org.mockito.Mockito.mock(android.net.ConnectivityManager.class);
+        var wifi = org.mockito.Mockito.mock(android.net.Network.class);
+        var capabilities = org.mockito.Mockito.mock(android.net.NetworkCapabilities.class);
+        org.mockito.Mockito.doReturn(networks).when(c).getSystemService(android.net.ConnectivityManager.class);
+        org.mockito.Mockito.when(networks.getActiveNetwork()).thenReturn(wifi);
+        DeveloperOptionsControl.setEnabled(c, true);
+        Settings.Global.putInt(c.getContentResolver(), DeveloperOptionsControl.WIFI_ADB, 0);
+        DeveloperOptionsControl.observe(c);
+        assertTrue(DeveloperOptionsControl.status(c).getBoolean("networkInterrupted"));
+        org.mockito.Mockito.when(networks.getNetworkCapabilities(wifi)).thenReturn(capabilities);
+        org.mockito.Mockito.when(capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)).thenReturn(true);
+        assertTrue(DeveloperOptionsControl.ensureEnabled(c));
+        Settings.Global.putInt(c.getContentResolver(), DeveloperOptionsControl.WIFI_ADB, 0);
+        DeveloperOptionsControl.observe(c);
+        assertFalse(DeveloperOptionsControl.status(c).getBoolean("requestedEnabled"));
+        assertFalse(DeveloperOptionsControl.ensureEnabled(c));
+        DeveloperOptionsControl.setEnabled(c, false);
+        assertFalse(DeveloperOptionsControl.ensureEnabled(c));
+    }
+
 }

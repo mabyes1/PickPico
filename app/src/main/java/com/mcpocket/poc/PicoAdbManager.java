@@ -391,10 +391,9 @@ final class PicoAdbManager {
         return metadata;
     }
 
-    private String ensureConnected() {
-        // A stale native transport must never override an explicit user OFF.
-        if (android.provider.Settings.Global.getInt(context.getContentResolver(),
-                DeveloperOptionsControl.WIFI_ADB, 0) == 0) {
+    private String ensureConnected() throws JSONException {
+        if (android.provider.Settings.Global.getInt(context.getContentResolver(), DeveloperOptionsControl.WIFI_ADB, 0) == 0
+                && !(isAutoReconnectEnabled() && DeveloperOptionsControl.ensureEnabled(context))) {
             synchronized (this) { lastError = "ADB_DISABLED: turn on ADB in PickPico"; }
             return "";
         }

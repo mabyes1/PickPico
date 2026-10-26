@@ -23,12 +23,12 @@ final class AgentUnlockControl {
     private static final int NOTIFICATION = 8771;
     private static AgentUnlockControl instance;
     private final Context context;
-    private final AgentUnlockLease lease = new AgentUnlockLease();
+    private static final long IDLE_MS = 900_000L;
+    private long deadline;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable expiry = this::checkExpiry;
     private String authenticationMethod = "none", lastReason = "not_authorized", sessionId = "";
-    private int pendingOwnerRequests;
-    private boolean ownerDeclined;
+    private boolean waiting;
 
     static synchronized AgentUnlockControl get(Context context) {
         if (instance == null) instance = new AgentUnlockControl(context.getApplicationContext());
@@ -37,16 +37,16 @@ final class AgentUnlockControl {
     private AgentUnlockControl(Context context) {
         this.context = context;
         long now = SystemClock.elapsedRealtime(), at = prefs().getLong("granted_at", -1);
-        if (enabled() && boot() >= 0 && prefs().getInt("boot", -1) == boot() && at >= 0 && now >= at && now - at < AgentUnlockLease.IDLE_MS) {
-            lease.grant(at); authenticationMethod = prefs().getString("authentication", "system_unlock");
+        if (enabled() && boot() >= 0 && prefs().getInt("boot", -1) == boot() && at >= 0 && now >= at && now - at < IDLE_MS) {
+            deadline = at + IDLE_MS; authenticationMethod = prefs().getString("authentication", "system_unlock");
             sessionId = prefs().getString("session_id", UUID.randomUUID().toString());
             prefs().edit().putString("session_id", sessionId).commit();
             lastReason = "session_restored";
-            if (ExtendUnlockControl.apply(context, lease.remaining(now))) {
+            if (ExtendUnlockControl.apply(context, remaining(now))) {
                 scheduleExpiry(); showNotification(true); return;
             }
         }
-        lease.clear();
+        deadline = 0;
         prefs().edit().remove("granted_at").remove("deadline").remove("generation").remove("relock_pending").remove("session_id").apply();
         ExtendUnlockControl.release(context);
     }
@@ -62,8 +62,9 @@ final class AgentUnlockControl {
         if (!enabled) revoke("disabled_by_owner");
         prefs().edit().putBoolean("enabled", enabled).commit();
     }
-    synchronized boolean active() { checkExpiry(); return lease.active(SystemClock.elapsedRealtime()); }
-    synchronized long remainingMs() { checkExpiry(); return lease.remaining(SystemClock.elapsedRealtime()); }
+    private long remaining(long now) { return Math.max(0, deadline - now); }
+    synchronized boolean active() { checkExpiry(); return remaining(SystemClock.elapsedRealtime()) > 0; }
+    synchronized long remainingMs() { checkExpiry(); return remaining(SystemClock.elapsedRealtime()); }
     boolean needsAuthentication() {
         KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
         return !active() || keyguard == null || keyguard.isDeviceLocked();
@@ -76,25 +77,25 @@ final class AgentUnlockControl {
         if (!ExtendUnlockControl.hasPermission(context) || !McpNodeService.isNodeRunning())
             throw new IllegalStateException("Enable unlock extension and start PickPico first");
         long now = SystemClock.elapsedRealtime();
-        pendingOwnerRequests = 0; lease.grant(now); authenticationMethod = method; lastReason = "owner_authenticated"; sessionId = UUID.randomUUID().toString();
+        waiting = false; deadline = now + IDLE_MS; authenticationMethod = method; lastReason = "owner_authenticated"; sessionId = UUID.randomUUID().toString();
         prefs().edit().putBoolean("enabled", true).putLong("granted_at", now)
                 .putInt("boot", boot()).putString("authentication", method).putString("session_id", sessionId).commit();
         try {
-            if (!ExtendUnlockControl.apply(context, AgentUnlockLease.IDLE_MS)) throw new IllegalStateException("Unlock extension unavailable");
+            if (!ExtendUnlockControl.apply(context, IDLE_MS)) throw new IllegalStateException("Unlock extension unavailable");
             scheduleExpiry(); showNotification(true);
         } catch (RuntimeException error) { revoke("session_setup_failed"); throw error; }
     }
     synchronized void keepWorking() {
         if (!active()) return;
         long now = SystemClock.elapsedRealtime();
-        lease.grant(now); prefs().edit().putLong("granted_at", now).commit(); scheduleExpiry();
+        deadline = now + IDLE_MS; prefs().edit().putLong("granted_at", now).commit(); scheduleExpiry();
     }
     synchronized void checkExpiry() {
         if (prefs().contains("granted_at") && (!enabled() || !ExtendUnlockControl.hasPermission(context)
-                || !lease.active(SystemClock.elapsedRealtime()))) revoke("authorization_expired");
+                || remaining(SystemClock.elapsedRealtime()) == 0)) revoke("authorization_expired");
     }
     synchronized void revoke(String reason) {
-        lease.clear(); authenticationMethod = "none"; sessionId = ""; lastReason = reason;
+        deadline = 0; authenticationMethod = "none"; sessionId = ""; lastReason = reason;
         handler.removeCallbacks(expiry);
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
         if (alarms != null) alarms.cancel(alarmIntent());
@@ -109,10 +110,8 @@ final class AgentUnlockControl {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
     private void scheduleExpiry() {
-        long remaining = lease.remaining(SystemClock.elapsedRealtime());
-        prefs().edit().putLong("deadline", SystemClock.elapsedRealtime() + remaining).commit();
+        long remaining = remaining(SystemClock.elapsedRealtime());
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
-        long deadline = SystemClock.elapsedRealtime() + remaining;
         if (alarms != null) alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, deadline, alarmIntent());
         handler.removeCallbacks(expiry); handler.postDelayed(expiry, Math.max(1, remaining));
     }
@@ -129,9 +128,8 @@ final class AgentUnlockControl {
     }
     synchronized void requestOwner() {
         if (!requestsAllowed()) return;
-        boolean first = pendingOwnerRequests++ == 0;
+        boolean first = !waiting; waiting = true;
         boolean posted = NotificationPolicy.isActive(context.getSystemService(NotificationManager.class), NOTIFICATION);
-        if (first) ownerDeclined = false;
         showNotification(false);
         if (first) handler.post(() -> {
             synchronized (this) { if (!ownerRequestWaiting() || !needsAuthentication()) return; }
@@ -142,9 +140,8 @@ final class AgentUnlockControl {
             catch (RuntimeException ignored) { }
         });
     }
-    synchronized boolean ownerRequestWaiting() { return pendingOwnerRequests > 0 && !ownerDeclined && requestsAllowed(); }
-    synchronized void declineOwner() { pendingOwnerRequests = 0; ownerDeclined = true; cancelNotification(); }
-    synchronized void finishOwnerRequest() { pendingOwnerRequests = Math.max(0, pendingOwnerRequests - 1); }
+    synchronized boolean ownerRequestWaiting() { return waiting && requestsAllowed(); }
+    synchronized void declineOwner() { waiting = false; cancelNotification(); }
     private void cancelNotification() { context.getSystemService(NotificationManager.class).cancel(NOTIFICATION); }
     private void showNotification(boolean granted) {
         NotificationManager notifications = context.getSystemService(NotificationManager.class);

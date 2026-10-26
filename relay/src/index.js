@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { deliveryAckTimeoutMs, pendingEntriesForSocket, selectHealthiestSocket } from "./socket-health.js";
-import { offlineResult } from "./offline-result.js";
+import { offlineResult, relayFailure } from "./offline-result.js";
 import { sendWake } from "./push-wake.js";
 import { oauthFetch } from "./oauth.js";
 import { GRANT_HEADER, grantActive, handleNodeOAuth, cleanupOAuth } from "./oauth-node.js";
@@ -255,13 +255,12 @@ export class NodeRelay extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  async forwardMcp(request) {
+  async forwardMcp(request, attempt = 0) {
+    const body = await request.text();
+    let rpc;
+    try { rpc = JSON.parse(body); } catch { return json({ error: "invalid_json" }, 400); }
     const sockets = this.nodeSockets();
-    // Never route through a socket that has already stopped heartbeating. Among
-    // healthy sockets, prefer the freshest connection and let delivery ACK be
-    // the final end-to-end proof that the phone received this MCP request.
-    // A suspended phone cannot send heartbeats (its timers stop with the CPU), yet an inbound
-    // frame wakes it. So heartbeat age only ranks sockets here; it never rejects one.
+    // Heartbeat age ranks sockets; delivery ACK proves receipt after sleep.
     let socket = selectHealthiestSocket(
       sockets,
       (candidate) => this.socketHeartbeatAgeMs(candidate),
@@ -272,8 +271,6 @@ export class NodeRelay extends DurableObject {
     // discovery/background polling: high-priority pushes represent actual work.
     if (!socket || this.socketHeartbeatAgeMs(socket) > 15_000
         || socket.deserializeAttachment?.()?.interactive !== true) {
-      let rpc;
-      try { rpc = await request.clone().json(); } catch (_) { }
       const wakeStarted = Date.now();
       if ((rpc?.method === "tools/call" || rpc?.method === "initialize") && await this.wakePhone()) {
         const pushStatus = await this.ctx.storage.get("pushStatus") || {};
@@ -284,8 +281,6 @@ export class NodeRelay extends DurableObject {
       }
     }
     if (!socket) {
-      let rpc;
-      try { rpc = await request.json(); } catch { return json({ error: "node_offline" }, 503, corsHeaders()); }
       return json(offlineResult(rpc, sockets.length, sockets.map(s => this.socketHeartbeatAgeMs(s))), 200, corsHeaders());
     }
 
@@ -295,7 +290,6 @@ export class NodeRelay extends DurableObject {
       DELIVERY_ACK_TIMEOUT_MS,
       LATE_NODE_DELIVERY_ACK_TIMEOUT_MS,
     );
-    const body = await request.text();
     const requestId = crypto.randomUUID();
     const headers = {};
     for (const name of [
@@ -314,51 +308,22 @@ export class NodeRelay extends DurableObject {
     }
 
     const responsePromise = new Promise((resolve) => {
-      const timeout = setTimeout(() => {
-        this.pending.delete(requestId);
-        resolve({
-          status: 504,
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ error: "node_timeout" }),
-        });
-      }, REQUEST_TIMEOUT_MS);
+      const timeout = setTimeout(() => this.failPending(requestId, "node_timeout"), REQUEST_TIMEOUT_MS);
       const ackTimer = setTimeout(() => {
-        const pending = this.pending.get(requestId);
-        if (!pending || pending.acked) return;
-        clearTimeout(pending.timeout);
-        this.pending.delete(requestId);
-        pending.resolve({
-          status: 503,
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ error: "node_delivery_timeout" }),
-        });
-        try {
-          socket.close(1012, "PickPico request delivery ACK timed out");
-        } catch (_) {
-        }
+        if (!this.pending.has(requestId) || this.pending.get(requestId).acked) return;
+        this.failPending(requestId, "node_delivery_timeout");
+        socket.close(1012, "PickPico request delivery ACK timed out");
       }, ackTimeoutMs);
-      this.pending.set(requestId, { resolve, timeout, ackTimer, acked: false, socket });
+      this.pending.set(requestId, { resolve, timeout, ackTimer, acked: false, socket, rpc });
     });
-
-    try {
-      socket.send(JSON.stringify({
-        type: "request",
-        requestId,
-        method: "POST",
-        headers,
-        body,
-      }));
-    } catch (_) {
-      const pending = this.pending.get(requestId);
-      if (pending) {
-        clearTimeout(pending.timeout);
-        if (pending.ackTimer) clearTimeout(pending.ackTimer);
-      }
-      this.pending.delete(requestId);
-      return json({ error: "node_disconnected" }, 503, corsHeaders());
-    }
+    try { socket.send(JSON.stringify({ type: "request", requestId, method: "POST", headers, body })); }
+    catch { this.failPending(requestId, "node_disconnected", "not_started"); }
 
     const proxied = await responsePromise;
+    if (proxied.transportError && attempt === 0 && retrySafe(rpc)
+        && await this.waitForReadySocket(10_000)) {
+      return this.forwardMcp(new Request(request, { body }), 1);
+    }
     const outgoingHeaders = new Headers(corsHeaders());
     for (const [name, value] of Object.entries(proxied.headers || {})) {
       if (typeof value === "string" && value) outgoingHeaders.set(name, value);
@@ -421,6 +386,9 @@ export class NodeRelay extends DurableObject {
 
     const pending = this.pending.get(payload.requestId);
     if (!pending || pending.socket !== ws) return;
+    if (Number(payload.status) >= 500) {
+      this.failPending(payload.requestId, "loopback_proxy_failed"); return;
+    }
     clearTimeout(pending.timeout);
     if (pending.ackTimer) clearTimeout(pending.ackTimer);
     this.pending.delete(payload.requestId);
@@ -513,18 +481,26 @@ export class NodeRelay extends DurableObject {
     }
   }
 
-  failPendingForSocket(socket, error) {
-    for (const [requestId, pending] of pendingEntriesForSocket(this.pending, socket)) {
-      clearTimeout(pending.timeout);
-      if (pending.ackTimer) clearTimeout(pending.ackTimer);
-      pending.resolve({
-        status: 503,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ error }),
-      });
-      this.pending.delete(requestId);
-    }
+  failPending(requestId, error, executionState = "unknown") {
+    const pending = this.pending.get(requestId);
+    if (!pending) return;
+    clearTimeout(pending.timeout); clearTimeout(pending.ackTimer);
+    this.pending.delete(requestId);
+    pending.resolve({ status: 200, transportError: error, headers: { "content-type": "application/json" },
+      body: JSON.stringify(relayFailure(pending.rpc, error, requestId, executionState)) });
   }
+
+  failPendingForSocket(socket, error) {
+    for (const [id] of pendingEntriesForSocket(this.pending, socket)) this.failPending(id, error);
+  }
+}
+
+function retrySafe(rpc) {
+  if (rpc.method !== "tools/call") return ["initialize", "tools/list", "ping"].includes(rpc.method);
+  const { name, arguments: args = {} } = rpc.params || {};
+  if (["server_info", "capability_list", "capability_search", "capability_status", "policy_status", "command_status", "task_status", "task_runtime_info"].includes(name)) return true;
+  return name === "command_run" && (args.commandId?.endsWith(".status") || args.commandId === "app.update_status"
+    || args.commandId === "phone.unlock" && ["status", "prepare"].includes(args.arguments?.action));
 }
 
 function corsHeaders() {

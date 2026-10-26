@@ -181,7 +181,7 @@ public class AgentScreenServiceTest {
         assertTrue(released.getBoolean("powerButtonInstantlyLocks"));
     }
 
-    @Test public void tierOneWakesUnlockedDarkScreenWhileTierTwoStaysDarkAndBothPendWhenLocked() throws Exception {
+    @Test public void uiRequiresUnlockButAuthorizedAdbControlStaysInBackground() throws Exception {
         McpNodeService service = Robolectric.buildService(McpNodeService.class).create().get();
         android.app.KeyguardManager keyguard =
                 (android.app.KeyguardManager) service.getSystemService(android.content.Context.KEYGUARD_SERVICE);
@@ -189,7 +189,6 @@ public class AgentScreenServiceTest {
                 (PowerManager) service.getSystemService(android.content.Context.POWER_SERVICE);
         shadowOf(keyguard).setKeyguardLocked(true);
 
-        // When locked, both Tier 1 (ui.inspect) and Tier 2 (picoadb.set_enabled(true)) pend and return UNLOCK_REQUIRED on timeout.
         service.unlockWaitTimeoutMs = 300L;
         org.json.JSONObject blockedTier1 = service.awaitUnlockIfRequired(
                 "ui.inspect", "Read UI", new org.json.JSONObject(), 1L);
@@ -199,19 +198,16 @@ public class AgentScreenServiceTest {
 
         org.json.JSONObject blockedTier2 = service.awaitUnlockIfRequired(
                 "picoadb.set_enabled", "Enable wireless debugging", new org.json.JSONObject().put("enabled", true), 2L);
-        assertNotNull(blockedTier2);
-        assertEquals("UNLOCKED_ONLY", blockedTier2.getString("tier"));
-        assertEquals("UNLOCK_REQUIRED", blockedTier2.getJSONObject("error").getString("code"));
+        assertNull(blockedTier2);
 
         // When unlocked with the screen dark (interactive == false):
         shadowOf(keyguard).setKeyguardLocked(false);
         shadowOf(power).setIsInteractive(false);
 
-        // Tier 2 (picoadb.set_enabled(true)) succeeds immediately WITHOUT waking the display.
         org.json.JSONObject allowedTier2 = service.awaitUnlockIfRequired(
                 "picoadb.set_enabled", "Enable wireless debugging", new org.json.JSONObject().put("enabled", true), 3L);
         shadowOf(Looper.getMainLooper()).idle();
         assertNull(allowedTier2);
-        assertFalse("Tier 2 must not wake a dark unlocked screen", power.isInteractive());
+        assertFalse("ADB control must not wake the display", power.isInteractive());
     }
 }

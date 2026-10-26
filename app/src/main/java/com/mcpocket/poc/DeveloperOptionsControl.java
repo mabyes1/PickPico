@@ -1,6 +1,5 @@
 package com.mcpocket.poc;
 
-import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.provider.Settings;
@@ -16,9 +15,43 @@ final class DeveloperOptionsControl {
         return context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private static android.content.SharedPreferences prefs(Context c) { return c.getSharedPreferences("developer_control", 0); }
+    private static boolean wifiConnected(Context c) {
+        android.net.ConnectivityManager manager = c.getSystemService(android.net.ConnectivityManager.class);
+        android.net.NetworkCapabilities network = manager == null ? null : manager.getNetworkCapabilities(manager.getActiveNetwork());
+        return network != null && network.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
+    }
+    private static boolean watching;
+    static synchronized void watch(Context c) {
+        if (watching) return; watching = true;
+        if (!prefs(c).contains("enabled")) prefs(c).edit().putBoolean("enabled", read(c, WIFI_ADB)).apply();
+        android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        c.getContentResolver().registerContentObserver(Settings.Global.getUriFor(WIFI_ADB), false,
+                new android.database.ContentObserver(handler) {
+                    @Override public void onChange(boolean self) { handler.postDelayed(() -> observe(c), 500); }
+                });
+    }
+    static void observe(Context c) {
+        boolean on = read(c, WIFI_ADB);
+        boolean interrupted = !on && !wifiConnected(c) && prefs(c).getBoolean("enabled", false);
+        prefs(c).edit().putBoolean("enabled", on || interrupted).putBoolean("network_interrupted", interrupted).apply();
+    }
+    static boolean ensureEnabled(Context c) throws JSONException {
+        if (read(c, WIFI_ADB)) return true;
+        if (!prefs(c).getBoolean("network_interrupted", false) || !prefs(c).getBoolean("enabled", false)
+                || !hasPermission(c) || !wifiConnected(c)
+                || !read(c, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED)
+                || requiresUsbDebugging() && !read(c, Settings.Global.ADB_ENABLED)) return false;
+        write(c, WIFI_ADB, true);
+        prefs(c).edit().putBoolean("network_interrupted", false).apply();
+        return read(c, WIFI_ADB);
+    }
+
     static JSONObject status(Context context) throws JSONException {
         return new JSONObject()
                 .put("permissionGranted", hasPermission(context))
+                .put("requestedEnabled", prefs(context).getBoolean("enabled", read(context, WIFI_ADB)))
+                .put("networkInterrupted", prefs(context).getBoolean("network_interrupted", false))
                 .put("developerOptionsEnabled", read(context, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED))
                 .put("wirelessDebuggingEnabled", read(context, WIFI_ADB))
                 .put("usbDebuggingEnabled", read(context, Settings.Global.ADB_ENABLED))
@@ -29,9 +62,7 @@ final class DeveloperOptionsControl {
     static synchronized JSONObject setEnabled(Context context, boolean enabled) throws JSONException {
         if (!hasPermission(context)) throw new CommandRuntime.CommandInputException(
                 "WRITE_SECURE_SETTINGS_REQUIRED: run picoadb.authorize_control once while ADB is connected, or use the grant script");
-        KeyguardManager keyguard = (KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
-        if (enabled && keyguard != null && keyguard.isKeyguardLocked())
-            throw new CommandRuntime.CommandInputException("UNLOCK_REQUIRED: unlock the phone before enabling debugging");
+        prefs(context).edit().putBoolean("enabled", enabled).putBoolean("network_interrupted", false).commit();
         if (enabled) {
             write(context, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, true);
             // Samsung Android 16 stops adbd when the lock-screen USB mode resets
@@ -61,6 +92,14 @@ final class DeveloperOptionsControl {
             if (!result.optBoolean("success")) return result.put("permissionGranted", false);
         }
         return status(context).put("success", hasPermission(context));
+    }
+
+    static synchronized void restore(Context c, JSONObject before) {
+        write(c, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, before.optBoolean("developerOptionsEnabled"));
+        write(c, Settings.Global.ADB_ENABLED, before.optBoolean("usbDebuggingEnabled"));
+        write(c, WIFI_ADB, before.optBoolean("wirelessDebuggingEnabled"));
+        prefs(c).edit().putBoolean("enabled", before.optBoolean("requestedEnabled"))
+                .putBoolean("network_interrupted", before.optBoolean("networkInterrupted")).commit();
     }
 
     static boolean requiresUsbDebugging() {

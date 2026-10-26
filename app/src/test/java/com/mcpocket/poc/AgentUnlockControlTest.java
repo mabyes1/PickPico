@@ -159,10 +159,10 @@ public class AgentUnlockControlTest {
         assertThrows(IllegalStateException.class, () -> control.acceptOwnerAuthentication("biometric"));
         assertFalse(control.active());
     }
-    @Test public void requestTimeoutKeepsTheOwnerEntryUntilCancelled() {
+    @Test public void requestRemainsUntilLocalCancellation() {
         NotificationManager notifications = context.getSystemService(NotificationManager.class);
-        control.requestOwner(); control.finishOwnerRequest();
-        assertFalse(control.ownerRequestWaiting()); verify(notifications, never()).cancel(anyInt());
+        control.requestOwner();
+        assertTrue(control.ownerRequestWaiting()); verify(notifications, never()).cancel(anyInt());
         control.declineOwner(); verify(notifications).cancel(anyInt());
     }
 }

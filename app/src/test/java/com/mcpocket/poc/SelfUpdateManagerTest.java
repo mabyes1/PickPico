@@ -29,43 +29,13 @@ public final class SelfUpdateManagerTest {
             JSONObject result = SelfUpdateManager.status(context, 1);
             assertEquals("installed", result.getString("status")); assertFalse(result.has("interrupted")); assertFalse(result.has("error"));
             storage.verify(() -> SelfUpdateState.write(eq(context), any()), times(1));
-        }
-    }
-
-    @Test public void pairedSelfUpdateUsesVerifiedApkWithoutAnotherConfirmation() throws Exception {
-        android.content.Context context = mock(android.content.Context.class);
-        PicoAdbManager manager = mock(PicoAdbManager.class);
-        JSONObject state = new JSONObject().put("status", "staging").put("running", true);
-        java.io.File apk = new java.io.File("verified.apk");
-        try (var settings = mockStatic(android.provider.Settings.Global.class);
-             var lookup = mockStatic(PicoAdbManager.class);
-             var storage = mockStatic(SelfUpdateState.class, CALLS_REAL_METHODS)) {
-            settings.when(() -> android.provider.Settings.Global.getInt(any(), eq(DeveloperOptionsControl.WIFI_ADB), eq(0))).thenReturn(1);
-            lookup.when(() -> PicoAdbManager.get(context)).thenReturn(manager);
-            storage.when(() -> SelfUpdateState.read(context)).thenReturn(state);
-            storage.when(() -> SelfUpdateState.write(eq(context), any())).thenAnswer(call -> null);
-            when(manager.status()).thenReturn(new JSONObject().put("connected", false).put("paired", true).put("autoReconnectEnabled", true));
-            when(manager.execute(any(), eq(false), eq(0L))).thenReturn(new JSONObject().put("success", true));
-            assertTrue(SelfUpdateManager.tryPairedAdbInstall(context, apk));
-            assertEquals("paired_adb", state.getString("installMode"));
-            var command = org.mockito.ArgumentCaptor.forClass(JSONObject.class);
-            verify(manager).execute(command.capture(), eq(false), eq(0L));
-            assertEquals(apk.getCanonicalPath(), command.getValue().getJSONArray("args").getString(2));
-            when(manager.execute(any(), eq(false), eq(0L))).thenReturn(new JSONObject().put("success", false));
-            assertThrows(IllegalStateException.class, () -> SelfUpdateManager.tryPairedAdbInstall(context, apk));
-        }
-    }
-    @Test public void disconnectedOrOwnerDisabledAdbKeepsAndroidConfirmation() throws Exception {
-        android.content.Context context = mock(android.content.Context.class);
-        PicoAdbManager manager = mock(PicoAdbManager.class);
-        try (var settings = mockStatic(android.provider.Settings.Global.class); var lookup = mockStatic(PicoAdbManager.class)) {
-            lookup.when(() -> PicoAdbManager.get(context)).thenReturn(manager);
-            assertFalse(SelfUpdateManager.tryPairedAdbInstall(context, new java.io.File("unused.apk")));
-            lookup.verifyNoInteractions();
-            settings.when(() -> android.provider.Settings.Global.getInt(any(), eq(DeveloperOptionsControl.WIFI_ADB), eq(0))).thenReturn(1);
-            when(manager.status()).thenReturn(new JSONObject().put("connected", false));
-            assertFalse(SelfUpdateManager.tryPairedAdbInstall(context, new java.io.File("unused.apk")));
-            verify(manager, never()).execute(any(), anyBoolean(), anyLong());
+            var installer = mock(android.content.pm.PackageInstaller.class);
+            when(packages.getPackageInstaller()).thenReturn(installer);
+            when(installer.getSessionInfo(8)).thenReturn(mock(android.content.pm.PackageInstaller.SessionInfo.class));
+            state.put("status", "installing").put("running", true).put("candidateVersionCode", 43).put("sessionId", 8);
+            assertTrue(SelfUpdateManager.status(context, 2).getBoolean("active"));
+            assertEquals("installing", state.getString("status"));
+            SelfUpdateManager.markFinished();
         }
     }
 
@@ -73,6 +43,7 @@ public final class SelfUpdateManagerTest {
     public void detectsOnlyInterruptedInFlightStates() throws Exception {
         assertTrue(SelfUpdateManager.isInFlightState(new JSONObject().put("status", "downloading")));
         assertTrue(SelfUpdateManager.isInFlightState(new JSONObject().put("status", "staging")));
+        assertTrue(SelfUpdateManager.isInFlightState(new JSONObject().put("status", "installing")));
         assertFalse(SelfUpdateManager.isInFlightState(new JSONObject().put("status", "failed")));
         assertFalse(SelfUpdateManager.isInFlightState(new JSONObject().put("status", "pending_user_action")));
         assertFalse(SelfUpdateManager.isInFlightState(null));

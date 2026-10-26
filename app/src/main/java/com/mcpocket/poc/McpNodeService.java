@@ -175,6 +175,7 @@ public final class McpNodeService extends Service implements McpToolActions {
     public void onCreate() {
         super.onCreate();
         HomePulse.reset();
+        DeveloperOptionsControl.watch(this);
         AgentUnlockControl.get(this).checkExpiry();
         createNotificationChannel();
         android.content.IntentFilter screenFilter = new android.content.IntentFilter(Intent.ACTION_USER_PRESENT);
@@ -405,7 +406,8 @@ public final class McpNodeService extends Service implements McpToolActions {
 
         long waitStarted = SystemClock.elapsedRealtime();
         AgentUnlockControl temporaryUnlock = AgentUnlockControl.get(this);
-        boolean sessionMode = temporaryUnlock.enabled() && temporaryUnlock.requestsAllowed();
+        boolean sessionMode = temporaryUnlock.enabled() && temporaryUnlock.requestsAllowed()
+                && KeyguardTrust.current(this) != KeyguardTrust.State.TRUSTED_DISMISSIBLE;
         boolean ownerRequest = sessionMode && temporaryUnlock.needsAuthentication();
         long deadline = waitStarted + Math.max(0L, unlockWaitTimeoutMs);
         // Keep Samsung's unlock screen visible for the wait, with one owner
@@ -428,7 +430,6 @@ public final class McpNodeService extends Service implements McpToolActions {
                 SystemClock.sleep(Math.min(200L, Math.max(1L, remaining)));
             }
         } finally {
-            if (ownerRequest) temporaryUnlock.finishOwnerRequest();
             cancelUnlockNotification();
             if (screenHold != null && screenHold.isHeld()) {
                 try {

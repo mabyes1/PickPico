@@ -40,12 +40,6 @@ final class ScreenPolicy {
             case "url.open":
             case "phone.home":
                 return Tier.INTERACTIVE_UNLOCKED;
-            case "picoadb.set_enabled":
-                // Android only lets Wi-Fi debugging come up on an unlocked device.
-                // Turning it off is always allowed in the background.
-                return arguments != null && arguments.optBoolean("enabled", false)
-                        ? Tier.UNLOCKED_ONLY
-                        : Tier.BACKGROUND;
             case "phone.extend_unlock": {
                 String action = arguments == null ? "extend" : arguments.optString("action", "extend");
                 return "extend".equals(action) ? Tier.UNLOCKED_ONLY : Tier.BACKGROUND;

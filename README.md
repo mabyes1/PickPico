@@ -157,7 +157,7 @@ flowchart LR
 
 多步驟工作用 `task_create`，結束用 `task_update(completed/failed/cancelled)`。task 延長解鎖期限；螢幕只在畫面操作執行時保持亮起。單次命令可直接呼叫。
 
-常用能力直接呼叫；其餘看 `command_run` 索引。缺參數用 `capability_status(id)`；找能力用 `capability_search`（中英文皆可）或 `capability_list`。搜尋已回傳 schema 就沿用，更新 App 後重新取得。
+常用能力直接呼叫；其餘看 `command_run` 索引。缺參數用 `capability_status(id)`；找能力用 `capability_search`（中英文皆可）或 `capability_list`。搜尋已回傳 schema 就沿用，工具規格變更後，在 ChatGPT 連接器「重新整理工具」。
 
 ```text
 「看看手機畫面」

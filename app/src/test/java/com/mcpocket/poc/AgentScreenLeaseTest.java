@@ -52,7 +52,7 @@ public class AgentScreenLeaseTest {
 
         // Tier 2: UNLOCKED_ONLY (needs unlocked, does NOT need display lit)
         assertEquals(
-                ScreenPolicy.Tier.UNLOCKED_ONLY,
+                ScreenPolicy.Tier.BACKGROUND,
                 ScreenPolicy.tier("picoadb.set_enabled", new org.json.JSONObject().put("enabled", true)));
         assertEquals(
                 ScreenPolicy.Tier.UNLOCKED_ONLY,
