@@ -44,12 +44,13 @@ final class SelfUpdateManager {
         PackageInfo current = currentPackage(context);
         long currentVersionCode = current == null ? -1L : versionCode(current);
         long candidateVersionCode = state.optLong("candidateVersionCode", -1L);
+        long lastUpdateTime = current == null ? 0L : current.lastUpdateTime;
         if (state.optBoolean("running") && state.has("sessionId") && candidateVersionCode > currentVersionCode
                 && context.getPackageManager().getPackageInstaller().getSessionInfo(state.optInt("sessionId")) != null)
             ACTIVE.set(true);
         if (state.optBoolean("running", false)
                 && !ACTIVE.get()
-                && isInFlightState(state) && !shouldMarkInstalled(state, currentVersionCode, candidateVersionCode)) {
+                && isInFlightState(state) && !shouldMarkInstalled(state, currentVersionCode, candidateVersionCode, lastUpdateTime)) {
             SelfUpdateState.put(state, "status", "failed");
             SelfUpdateState.put(state, "running", false);
             SelfUpdateState.put(state, "interrupted", true);
@@ -61,7 +62,7 @@ final class SelfUpdateManager {
             }
             SelfUpdateState.write(context, state);
         }
-        if (shouldMarkInstalled(state, currentVersionCode, candidateVersionCode)) {
+        if (shouldMarkInstalled(state, currentVersionCode, candidateVersionCode, lastUpdateTime)) {
             SelfUpdateState.put(state, "status", "installed");
             SelfUpdateState.put(state, "running", false);
             SelfUpdateState.put(state, "completedAt", Instant.now().toString());
@@ -251,6 +252,7 @@ final class SelfUpdateManager {
 
             JSONObject verified = verifyCandidate(context, candidate, allowSameVersion);
             SelfUpdateState.put(verified, "status", "staging");
+            SelfUpdateState.put(verified, "installRequestedAtMs", System.currentTimeMillis());
             SelfUpdateState.put(verified, "running", true);
             SelfUpdateState.put(verified, "url", url);
             SelfUpdateState.put(verified, "sha256", actualSha256);
@@ -599,9 +601,18 @@ final class SelfUpdateManager {
     }
 
     static boolean shouldMarkInstalled(JSONObject state, long currentVersionCode, long candidateVersionCode) {
-        return candidateVersionCode > 0L
-                && currentVersionCode >= candidateVersionCode
-                && !"installed".equals(state == null ? "" : state.optString("status", ""));
+        return shouldMarkInstalled(state, currentVersionCode, candidateVersionCode, Long.MAX_VALUE);
+    }
+
+    /**
+     * A newer installed version means the update landed. The same version (a development
+     * reinstall) only counts once Android replaced the package after this install was requested.
+     */
+    static boolean shouldMarkInstalled(JSONObject state, long currentVersionCode, long candidateVersionCode, long lastUpdateTime) {
+        if (candidateVersionCode <= 0L || "installed".equals(state == null ? "" : state.optString("status", ""))) return false;
+        if (currentVersionCode != candidateVersionCode) return currentVersionCode > candidateVersionCode;
+        long requested = state == null ? 0L : state.optLong("installRequestedAtMs", 0L);
+        return requested <= 0L || lastUpdateTime >= requested;
     }
 
     private static void copyIfPresent(JSONObject source, JSONObject target, String key) {

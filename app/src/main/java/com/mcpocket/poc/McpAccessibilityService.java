@@ -625,7 +625,13 @@ public final class McpAccessibilityService extends AccessibilityService {
         List<AccessibilityNodeInfo> found = new ArrayList<>();
         String action = args.getString("action");
         Counter targetBudget = new Counter(4000);
-        collectLocalTargets(root, args.optJSONObject("selector"), pkg, "scroll".equals(action), found, targetBudget, 0);
+        if ("scroll".equals(action) && args.optJSONObject("selector") == null) {
+            // No container named: scroll the page's main list, not its scrolling wrapper.
+            AccessibilityNodeInfo main = mainScrollable(root, pkg);
+            if (main != null) found.add(main);
+        } else {
+            collectLocalTargets(root, args.optJSONObject("selector"), pkg, "scroll".equals(action), found, targetBudget, 0);
+        }
         if (found.size() < 2 && (targetBudget.remaining <= 0 || targetBudget.truncated)) return localBlocked("UI_TREE_TRUNCATED", pkg);
         if (found.size() != 1) return result.put("status", found.isEmpty() ? "not_found" : "ambiguous")
                 .put("performed", false).put("isError", !found.isEmpty())
@@ -671,6 +677,37 @@ public final class McpAccessibilityService extends AccessibilityService {
                 && (selector == null || matches(node, selector)) && (!scroll || node.isScrollable())) found.add(node);
         for (int i = 0; i < node.getChildCount() && found.size() < 2; i++)
             collectLocalTargets(node.getChild(i), selector, pkg, scroll, found, budget, depth + 1);
+    }
+
+    /**
+     * Apps nest scrollables (a CoordinatorLayout around a RecyclerView). The main list is an
+     * innermost scrollable, and the largest one when there are several (list vs carousel).
+     */
+    private static AccessibilityNodeInfo mainScrollable(AccessibilityNodeInfo root, String pkg) {
+        List<AccessibilityNodeInfo> innermost = new ArrayList<>();
+        collectInnermostScrollables(root, pkg, innermost, new Counter(4000), 0);
+        AccessibilityNodeInfo best = null;
+        long bestArea = -1;
+        Rect bounds = new Rect();
+        for (AccessibilityNodeInfo node : innermost) {
+            node.getBoundsInScreen(bounds);
+            long area = (long) Math.max(0, bounds.width()) * Math.max(0, bounds.height());
+            if (area > bestArea) { best = node; bestArea = area; }
+        }
+        return best;
+    }
+
+    /** Returns true when node or a descendant is a visible scrollable of pkg. */
+    private static boolean collectInnermostScrollables(AccessibilityNodeInfo node, String pkg,
+            List<AccessibilityNodeInfo> found, Counter budget, int depth) {
+        if (node == null || budget.remaining-- <= 0 || depth > 30) return false;
+        boolean below = false;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            below |= collectInnermostScrollables(node.getChild(i), pkg, found, budget, depth + 1);
+        }
+        boolean self = node.isScrollable() && node.isVisibleToUser() && pkg.equals(safe(node.getPackageName()));
+        if (self && !below) found.add(node);
+        return self || below;
     }
 
     private static JSONObject localBlocked(String code, String pkg) throws JSONException {

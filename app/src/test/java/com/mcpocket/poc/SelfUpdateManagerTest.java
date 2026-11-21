@@ -118,6 +118,11 @@ public final class SelfUpdateManagerTest {
         assertFalse(SelfUpdateManager.shouldMarkInstalled(installed, 64L, 64L));
         assertFalse(SelfUpdateManager.shouldMarkInstalled(pending, 63L, 64L));
         assertFalse(SelfUpdateManager.shouldMarkInstalled(pending, 64L, -1L));
+        // A same-version reinstall is only done once Android replaced the package.
+        JSONObject reinstall = new JSONObject().put("status", "installing").put("installRequestedAtMs", 1000L);
+        assertFalse(SelfUpdateManager.shouldMarkInstalled(reinstall, 64L, 64L, 500L));
+        assertTrue(SelfUpdateManager.shouldMarkInstalled(reinstall, 64L, 64L, 1500L));
+        assertTrue(SelfUpdateManager.shouldMarkInstalled(reinstall, 65L, 64L, 500L));
     }
 
     @Test
