@@ -109,6 +109,25 @@ final class UiObservationStore {
         if (node.optBoolean("checkable")) result.put("checkable", true).put("checked", node.optBoolean("checked"));
         return result;
     }
+    /**
+     * Status bar, edge-panel handles and floating overlays repeat on every screen. Hide them
+     * unless they hold the active window (an open shade or system dialog stays visible).
+     */
+    static java.util.Set<String> backgroundSystemWindows(JSONArray windows) throws JSONException {
+        java.util.Set<String> hidden = new java.util.HashSet<>();
+        for (int i = 0; windows != null && i < windows.length(); i++) {
+            JSONObject window = windows.getJSONObject(i);
+            int type = window.optInt("type");
+            boolean appOrKeyboard = type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                    || type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+            if (!window.optBoolean("active") && !appOrKeyboard) hidden.add("w" + window.optInt("id") + "/");
+        }
+        return hidden;
+    }
+    static boolean inWindows(String path, java.util.Set<String> windowPrefixes) {
+        for (String prefix : windowPrefixes) if (path.startsWith(prefix)) return true;
+        return false;
+    }
     static boolean meaningful(JSONObject node) {
         return !node.optString("text").isEmpty() || !node.optString("contentDescription").isEmpty()
                 || node.optBoolean("clickable") || node.optBoolean("editable")

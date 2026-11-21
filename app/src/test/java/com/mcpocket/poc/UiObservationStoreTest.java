@@ -102,6 +102,22 @@ public final class UiObservationStoreTest {
         assertThrows(CommandRuntime.CommandInputException.class,
                 () -> store.consume(dialog, after, new JSONObject().put("text", "Field"), 1));
     }
+    @Test public void inspectHidesOnlyBackgroundSystemWindows() throws Exception {
+        JSONArray windows = new JSONArray()
+                .put(new JSONObject().put("id", 5424).put("type", 1).put("active", true))
+                .put(new JSONObject().put("id", 23).put("type", 3).put("active", false))
+                .put(new JSONObject().put("id", 11).put("type", 3).put("active", false))
+                .put(new JSONObject().put("id", 40).put("type", 2).put("active", false));
+        java.util.Set<String> hidden = UiObservationStore.backgroundSystemWindows(windows);
+        assertTrue(UiObservationStore.inWindows("w11/0/2/0", hidden));
+        assertTrue(UiObservationStore.inWindows("w23/0", hidden));
+        assertFalse(UiObservationStore.inWindows("w5424/0/1", hidden));
+        assertFalse("keyboard stays visible", UiObservationStore.inWindows("w40/0", hidden));
+        assertFalse("w1 must not match w11/", UiObservationStore.inWindows("w1/0", hidden));
+        windows.getJSONObject(2).put("active", true);
+        assertFalse("an open shade is the active window",
+                UiObservationStore.inWindows("w11/0", UiObservationStore.backgroundSystemWindows(windows)));
+    }
     private JSONObject screen(String appText, String picoText, boolean picoActive) throws Exception {
         return new JSONObject().put("packageName", "launcher").put("windows", new JSONArray()
                 .put(new JSONObject().put("id", 1).put("type", 1).put("packageName", "launcher").put("active", true))

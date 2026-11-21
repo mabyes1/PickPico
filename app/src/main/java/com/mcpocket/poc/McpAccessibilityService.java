@@ -292,13 +292,17 @@ public final class McpAccessibilityService extends AccessibilityService {
         int offset = arguments.optInt("offset", 0);
         boolean compact = arguments.optBoolean("compact", false);
         String query = arguments.optString("query", "").toLowerCase(java.util.Locale.ROOT);
+        java.util.Set<String> hiddenWindows = arguments.optBoolean("includeSystemWindows", false)
+                ? java.util.Collections.emptySet()
+                : UiObservationStore.backgroundSystemWindows(snapshot.getJSONArray("windows"));
         JSONArray all = snapshot.getJSONArray("nodes");
         JSONArray result = new JSONArray();
-        int matched = 0;
+        int matched = 0, systemNodesHidden = 0;
         for (int i = 0; i < all.length(); i++) {
             JSONObject node = all.getJSONObject(i);
             if (node.optInt("depth") > maxDepth) continue;
             if (compact && !UiObservationStore.meaningful(node)) continue;
+            if (UiObservationStore.inWindows(node.optString("path"), hiddenWindows)) { systemNodesHidden++; continue; }
             String searchable = (node.optString("text") + " " + node.optString("contentDescription") + " " + node.optString("viewId")).toLowerCase(java.util.Locale.ROOT);
             if (!query.isEmpty() && !searchable.contains(query)) continue;
             if (matched++ < offset) continue;
@@ -312,6 +316,7 @@ public final class McpAccessibilityService extends AccessibilityService {
                 .put("observationId", observationId).put("nodes", result).put("count", result.length())
                 .put("matchedCount", matched).put("truncated", offset + result.length() < matched || snapshot.optBoolean("truncated"));
         if (offset + result.length() < matched) response.put("nextOffset", offset + result.length());
+        if (systemNodesHidden > 0) response.put("systemNodesHidden", systemNodesHidden);
         if (!compact) response.put("windows", snapshot.getJSONArray("windows"));
         return response;
     }

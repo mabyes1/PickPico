@@ -1925,7 +1925,11 @@ final class CommandRuntime {
                                 .put("default", 30))
                         .put("includeInvisible", new JSONObject()
                                 .put("type", "boolean")
-                                .put("default", false)))
+                                .put("default", false))
+                        .put("includeSystemWindows", new JSONObject()
+                                .put("type", "boolean")
+                                .put("default", false)
+                                .put("description", "Also list background status bar, edge panel and overlay nodes; the active window is always listed.")))
                 .put("additionalProperties", false);
     }
 
