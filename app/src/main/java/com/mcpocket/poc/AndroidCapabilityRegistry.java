@@ -134,31 +134,14 @@ final class AndroidCapabilityRegistry {
                     || hasPermission(context, Manifest.permission.POST_NOTIFICATIONS);
             return setupState(result, granted, "notification_permission", "Notification permission is not granted");
         }
-        if ("notification.list".equals(commandId)
-                || "notification.get".equals(commandId)
-                || "notification.dismiss".equals(commandId)
-                || "notification.actions".equals(commandId)
-                || "notification.invoke_action".equals(commandId)
-                || "notification.reply".equals(commandId)) {
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(commandId);
+        String category = spec == null ? "" : spec.category;
+        if ("notification".equals(category)) {
             return setupState(
                     result,
                     McpNotificationListenerService.hasAccess(context),
                     "notification_listener",
                     "Android Notification Listener access is not enabled");
-        }
-        if ("ui.inspect".equals(commandId)
-                || "ui.perform".equals(commandId)
-                || "ui.action".equals(commandId)
-                || "ui.type".equals(commandId)
-                || "ui.scroll".equals(commandId)) {
-            result.put("coordinateGesturesSupported", "ui.action".equals(commandId) || "ui.scroll".equals(commandId));
-            if ("ui.type".equals(commandId)) result.put("focusedInputSupported", Build.VERSION.SDK_INT >= 33)
-                    .put("focusedInputRequirement", "Android 13+, active input connection; see screen.capture focusedInput after focusing the field");
-            return setupState(
-                    result,
-                    McpAccessibilityService.hasAccess(context),
-                    "accessibility_service",
-                    "PickPico Accessibility Service is not enabled");
         }
         if ("screen.capture".equals(commandId)) {
             boolean accessibilityCapture = McpAccessibilityService.canTakeScreenshot(context);
@@ -174,6 +157,17 @@ final class AndroidCapabilityRegistry {
                     false,
                     "accessibility_or_media_projection",
                     "Enable PickPico Accessibility for on-demand screenshots, or start a user-authorized MediaProjection session");
+        }
+        // Every other UI capability acts through the accessibility service.
+        if ("ui".equals(category)) {
+            result.put("coordinateGesturesSupported", "ui.action".equals(commandId) || "ui.scroll".equals(commandId));
+            if ("ui.type".equals(commandId)) result.put("focusedInputSupported", Build.VERSION.SDK_INT >= 33)
+                    .put("focusedInputRequirement", "Android 13+, active input connection; see screen.capture focusedInput after focusing the field");
+            return setupState(
+                    result,
+                    McpAccessibilityService.hasAccess(context),
+                    "accessibility_service",
+                    "PickPico Accessibility Service is not enabled");
         }
         if ("phone.lock".equals(commandId)) {
             DevicePolicyManager manager = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
@@ -203,27 +197,8 @@ final class AndroidCapabilityRegistry {
     }
 
     static boolean isHyperCommand(String commandId) {
-        return "phone.lock".equals(commandId)
-                || "phone.home".equals(commandId)
-                || "phone.extend_unlock".equals(commandId)
-                || "notification.list".equals(commandId)
-                || "notification.get".equals(commandId)
-                || "notification.dismiss".equals(commandId)
-                || "notification.actions".equals(commandId)
-                || "notification.invoke_action".equals(commandId)
-                || "notification.reply".equals(commandId)
-                || "ui.inspect".equals(commandId)
-                || "ui.perform".equals(commandId)
-                || "ui.action".equals(commandId)
-                || "ui.type".equals(commandId)
-                || "ui.scroll".equals(commandId)
-                || "picoadb.discover".equals(commandId)
-                || "picoadb.battery_diagnostics".equals(commandId)
-                || "picoadb.shell".equals(commandId)
-                || "picoadb.exec".equals(commandId)
-                || "picoadb.set_enabled".equals(commandId)
-                || "picoadb.authorize_control".equals(commandId)
-                || "screen.capture".equals(commandId);
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(commandId);
+        return spec != null && spec.hyper;
     }
 
     private static JSONObject permissionState(

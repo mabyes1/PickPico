@@ -29,6 +29,7 @@ final class CommandRuntime {
 
     private static final class Command {
         final String id;
+        final CapabilityCatalog.Spec spec;
         final String description;
         final String category;
         final String risk;
@@ -36,19 +37,13 @@ final class CommandRuntime {
         final JSONObject inputSchema;
         final Handler handler;
 
-        Command(
-                String id,
-                String description,
-                String category,
-                String risk,
-                boolean sideEffect,
-                JSONObject inputSchema,
-                Handler handler) {
-            this.id = id;
-            this.description = description;
-            this.category = category;
-            this.risk = risk;
-            this.sideEffect = sideEffect;
+        Command(CapabilityCatalog.Spec spec, JSONObject inputSchema, Handler handler) {
+            this.id = spec.id;
+            this.spec = spec;
+            this.description = spec.description;
+            this.category = spec.category;
+            this.risk = spec.risk;
+            this.sideEffect = spec.sideEffect;
             this.inputSchema = inputSchema;
             this.handler = handler;
         }
@@ -73,8 +68,6 @@ final class CommandRuntime {
         this.actions = actions;
         register(
                 "guide.get",
-                "Read an adaptive phone-operation guide discovered by capability_search. Includes decision branches, pitfalls, verification and live capability states; does not execute phone actions.",
-                "guide", "read_only", false,
                 new JSONObject().put("type", "object")
                         .put("properties", new JSONObject().put("guideId", new JSONObject()
                                 .put("type", "string").put("minLength", 1).put("maxLength", 80)))
@@ -98,103 +91,66 @@ final class CommandRuntime {
                 });
         register(
                 "node.info",
-                "Return PickPico node and Android device information.",
-                "node",
-                "read_only",
-                false,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.serverInfo(callCount));
 
         register(
                 "phone.status",
-                "Return live battery, network, storage, and node state.",
-                "phone",
-                "read_only",
-                false,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.phoneStatus(callCount));
 
         register(
                 "picoadb.status",
-                "Return PickPico Wireless Debugging engine, pairing, discovery, and connection state.",
-                "system",
-                "read_only",
-                false,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.picoAdbStatus(callCount));
 
         register(
                 "picoadb.discover",
-                "Temporarily scan this Wi-Fi network for Android Wireless Debugging pairing and connect endpoints. Discovery stops automatically.",
-                "system",
-                "system_access",
-                true,
                 picoAdbDiscoverSchema(),
                 (arguments, callCount) -> actions.picoAdbDiscover(arguments, callCount));
 
-        register("picoadb.set_enabled",
-                "Directly enable Developer options and Wi-Fi ADB, or disable Developer options plus USB/Wi-Fi ADB. Works while ADB is off after one-time WRITE_SECURE_SETTINGS authorization; enabling requires an unlocked phone. Pairing is retained.",
-                "system", "security_action", true,
+        register(
+                "picoadb.set_enabled",
                 new JSONObject().put("type", "object").put("properties", new JSONObject()
                         .put("enabled", new JSONObject().put("type", "boolean")))
                         .put("required", new JSONArray().put("enabled")).put("additionalProperties", false),
                 (arguments, callCount) -> actions.picoAdbSetEnabled(arguments.getBoolean("enabled"), callCount));
-        register("picoadb.authorize_control",
-                "One-time grant of WRITE_SECURE_SETTINGS to PickPico through existing paired ADB; ADB must be enabled for this setup only. Afterwards picoadb.set_enabled works without ADB.",
-                "system", "security_action", true, noArgumentsSchema(),
+        register(
+                "picoadb.authorize_control",
+                noArgumentsSchema(),
                 (arguments, callCount) -> actions.picoAdbAuthorizeControl(callCount));
 
         register(
                 "picoadb.battery_diagnostics",
-                "Use the user-paired local ADB identity to collect full batterystats, power, device-idle, alarm, and job-scheduler dumps into workspace files.",
-                "system",
-                "system_diagnostics",
-                true,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.picoAdbBatteryDiagnostics(callCount));
 
-        register("picoadb.shell",
-                "Run an Android shell command through the paired ADB transport with shell UID 2000 access. Automatically reconnects; complete output is saved in the workspace.",
-                "system", "arbitrary_process", true, PicoAdbCommand.schema(true),
+        register(
+                "picoadb.shell",
+                PicoAdbCommand.schema(true),
                 (arguments, callCount) -> actions.picoAdbExecute(arguments, true, callCount));
-        register("picoadb.exec",
-                "Run an ADB command using the paired phone: shell, push, pull, install, logcat, package management, forwarding and other ADB operations. Local paths use the phone workspace; target serial is supplied automatically.",
-                "system", "arbitrary_process", true, PicoAdbCommand.schema(false),
+        register(
+                "picoadb.exec",
+                PicoAdbCommand.schema(false),
                 (arguments, callCount) -> actions.picoAdbExecute(arguments, false, callCount));
 
         register(
                 "capability.list",
-                "List all implemented PickPico capabilities, including disabled/setup-required capabilities and their runtime state.",
-                "capability",
-                "read_only",
-                false,
                 noArgumentsSchema(),
                 (arguments, callCount) -> capabilityList(callCount));
 
         register(
                 "capability.status",
-                "Return runtime availability, capability group, and setup requirements for one PickPico capability.",
-                "capability",
-                "read_only",
-                false,
                 capabilityStatusSchema(),
                 (arguments, callCount) -> capabilityStatus(arguments.optString("id", ""), callCount));
 
         register(
                 "policy.status",
-                "Return the user-owned Hyper Mode and Agent approval policy. Policy changes are local UI actions, not remotely writable MCP commands.",
-                "policy",
-                "read_only",
-                false,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.policyStatus(callCount));
 
         register(
                 "phone.ring",
-                "Play an audible find-my-phone alert or stop it early.",
-                "phone",
-                "physical_action",
-                true,
                 new JSONObject()
                         .put("type", "object")
                         .put("properties", new JSONObject()
@@ -222,34 +178,21 @@ final class CommandRuntime {
 
         register(
                 "phone.lock",
-                "Immediately lock the phone when PickPico has been explicitly enabled as a device administrator.",
-                "phone",
-                "security_action",
-                true,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.phoneLock(callCount));
 
         register(
                 "phone.wake",
-                "Turn on the phone display only. This does not dismiss keyguard, navigate Home, keep the screen awake for background work, or keep PickPico running.",
-                "phone",
-                "physical_action",
-                true,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.phoneWake(callCount));
 
         register(
                 "phone.home",
-                "Bring the phone toward an interactive Home state. Wakes the display, asks Android to dismiss keyguard through OS-owned authentication when needed, then navigates Home. Secure authentication is never bypassed.",
-                "phone",
-                "ui_action",
-                true,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.phoneHome(callCount));
 
-        register("phone.unlock",
-                "request opens Android fingerprint authentication once per work session. Commands and task activity renew a 15-minute idle window across updates; no PIN is stored. unlock uses the session; status/prepare read it; revoke ends it.",
-                "phone", "security_action", true,
+        register(
+                "phone.unlock",
                 new JSONObject().put("type", "object").put("properties", new JSONObject()
                         .put("action", new JSONObject().put("type", "string").put("default", "status")
                                 .put("enum", new JSONArray().put("status").put("request").put("unlock").put("revoke").put("prepare"))))
@@ -258,10 +201,6 @@ final class CommandRuntime {
 
         register(
                 "phone.extend_unlock",
-                "Temporarily extend Android's lock-after-screen-off timeout (and prevent instant power-button lock) so the phone stays unlocked even when the display turns off, or release/inspect the lease. Requires WRITE_SECURE_SETTINGS and an unlocked phone when extending.",
-                "phone",
-                "security_action",
-                true,
                 new JSONObject()
                         .put("type", "object")
                         .put("properties", new JSONObject()
@@ -289,10 +228,6 @@ final class CommandRuntime {
 
         register(
                 "camera.capture",
-                "Capture one JPEG frame from the Android camera and persist it in the PickPico workspace.",
-                "sensor",
-                "sensor_read",
-                true,
                 cameraCaptureSchema(),
                 (arguments, callCount) -> {
                     String lens = arguments.optString("lens", "back");
@@ -313,10 +248,6 @@ final class CommandRuntime {
 
         register(
                 "phone.notify",
-                "Post a user-visible Android notification from the Agent.",
-                "interaction",
-                "physical_action",
-                true,
                 phoneNotifySchema(),
                 (arguments, callCount) -> {
                     String title = arguments.optString("title", "PickPico Agent");
@@ -332,10 +263,6 @@ final class CommandRuntime {
 
         register(
                 "phone.speak",
-                "Speak text through Android TextToSpeech. PickPico inspects media volume first and can raise very low volume to an audible level while respecting silent/DND state.",
-                "interaction",
-                "physical_action",
-                true,
                 phoneSpeakSchema(),
                 (arguments, callCount) -> {
                     String text = arguments.optString("text", "");
@@ -356,19 +283,11 @@ final class CommandRuntime {
 
         register(
                 "audio.status",
-                "Inspect Android media, notification, ringtone, and alarm volume separately, plus ringer mode and Do Not Disturb state.",
-                "audio",
-                "read_only",
-                false,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.audioStatus(callCount));
 
         register(
                 "audio.set",
-                "Set one Android audio stream by percentage without changing unrelated streams or Do Not Disturb state.",
-                "audio",
-                "physical_action",
-                true,
                 audioSetSchema(),
                 (arguments, callCount) -> {
                     String stream = arguments.optString("stream", "");
@@ -388,10 +307,6 @@ final class CommandRuntime {
 
         register(
                 "microphone.record",
-                "Record mono 16 kHz WAV audio from the Android microphone and persist it in the MCPocket workspace.",
-                "sensor",
-                "sensor_read",
-                true,
                 microphoneRecordSchema(),
                 (arguments, callCount) -> {
                     int durationMs = arguments.optInt("durationMs", 3000);
@@ -403,10 +318,6 @@ final class CommandRuntime {
 
         register(
                 "human.help",
-                "Ask the nearby human for help through PickPico and block until they respond or the renewable idle timeout expires. Human typing, image selection, or camera activity renews the idle timeout.",
-                "interaction",
-                "human_interaction",
-                true,
                 humanHelpSchema(),
                 (arguments, callCount) -> {
                     String instruction = arguments.optString("instruction", "");
@@ -430,10 +341,6 @@ final class CommandRuntime {
 
         register(
                 "human.help.status",
-                "Return the current human-help request state and, when completed, the human response and optional image attachments.",
-                "interaction",
-                "read_only",
-                false,
                 humanHelpStatusSchema(),
                 (arguments, callCount) -> {
                     String requestId = arguments.optString("requestId", "");
@@ -445,19 +352,11 @@ final class CommandRuntime {
 
         register(
                 "notification.list",
-                "List currently active Android notifications visible to MCPocket's Notification Listener.",
-                "notification",
-                "read_only",
-                false,
                 notificationListSchema(),
                 (arguments, callCount) -> actions.notificationList(arguments, callCount));
 
         register(
                 "notification.get",
-                "Return one active Android notification by notification key.",
-                "notification",
-                "read_only",
-                false,
                 notificationKeySchema(),
                 (arguments, callCount) -> {
                     String key = arguments.optString("key", "");
@@ -469,10 +368,6 @@ final class CommandRuntime {
 
         register(
                 "notification.dismiss",
-                "Dismiss one notification by key, or all=true with requestId to snapshot and batch-clear up to 200 notifications. Returns a compact digest and verified results. Reuse requestId after a lost response; own service notifications are excluded.",
-                "notification",
-                "notification_write",
-                true,
                 notificationDismissSchema(),
                 (arguments, callCount) -> {
                     String key = arguments.optString("key", "");
@@ -482,19 +377,11 @@ final class CommandRuntime {
 
         register(
                 "notification.actions",
-                "List action buttons and RemoteInput reply capabilities exposed by one active Android notification.",
-                "notification",
-                "read_only",
-                false,
                 notificationKeySchema(),
                 (arguments, callCount) -> actions.notificationActions(arguments, callCount));
 
         register(
                 "notification.invoke_action",
-                "Invoke one action button exposed by an active Android notification.",
-                "notification",
-                "notification_write",
-                true,
                 notificationActionSchema(false),
                 (arguments, callCount) -> {
                     int actionIndex = arguments.optInt("actionIndex", -1);
@@ -506,10 +393,6 @@ final class CommandRuntime {
 
         register(
                 "notification.reply",
-                "Reply through Android RemoteInput when an active notification exposes a compatible reply action.",
-                "notification",
-                "notification_write",
-                true,
                 notificationReplySchema(),
                 (arguments, callCount) -> {
                     String text = arguments.optString("text", "");
@@ -527,25 +410,16 @@ final class CommandRuntime {
 
         register(
                 "ui.inspect",
-                "Inspect the current Android accessibility UI tree and return semantic nodes with paths, text, IDs, bounds, and actions.",
-                "ui",
-                "read_only",
-                false,
                 uiInspectSchema(),
                 (arguments, callCount) -> actions.uiInspect(arguments, callCount));
 
         register(
                 "ui.perform",
-                "On phone: wait for a unique target in packageName, optionally scroll to find it, act once, and return fresh UI evidence. expect verifies a postcondition; no observationId needed.",
-                "ui", "ui_action", true, LocalUiOperation.schema(),
+                LocalUiOperation.schema(),
                 (arguments, callCount) -> actions.uiPerform(arguments, callCount));
 
         register(
                 "ui.action",
-                "Act on a unique UI selector, click/long_click a screenshot pixel point, or perform global back/home/recents. Point actions require a fresh screen.capture observationId.",
-                "ui",
-                "ui_action",
-                true,
                 uiActionSchema(),
                 (arguments, callCount) -> {
                     String action = arguments.optString("action", "");
@@ -569,10 +443,6 @@ final class CommandRuntime {
 
         register(
                 "ui.type",
-                "Set/append text using a selector. Without a node, use focused=true with textMode insert/replace and a fresh screen.capture observationId after visually focusing the editor; requires Android 13+ input connection.",
-                "ui",
-                "ui_action",
-                true,
                 uiTypeSchema(),
                 (arguments, callCount) -> {
                     if (arguments.optJSONObject("selector") == null && !arguments.optBoolean("focused", false)) {
@@ -587,19 +457,11 @@ final class CommandRuntime {
 
         register(
                 "ui.scroll",
-                "Scroll a unique accessibility container, or swipe from start to end screenshot pixels using swipe and a fresh screen.capture observationId. Swipe direction is finger travel, not content travel.",
-                "ui",
-                "ui_action",
-                true,
                 uiScrollSchema(),
                 (arguments, callCount) -> actions.uiScroll(arguments, callCount));
 
         register(
                 "screen.capture",
-                "Capture the current Android screen on demand through Hyper Mode Accessibility when available, with an active user-authorized MediaProjection session as fallback, and persist it in the PickPico workspace.",
-                "ui",
-                "read_only",
-                false,
                 screenCaptureSchema(),
                 (arguments, callCount) -> {
                     int quality = arguments.optInt("quality", 82);
@@ -611,19 +473,11 @@ final class CommandRuntime {
 
         register(
                 "app.list",
-                "List launchable Android apps with labels and package names.",
-                "app",
-                "read_only",
-                false,
                 appListSchema(),
                 (arguments, callCount) -> actions.appList(arguments, callCount));
 
         register(
                 "app.launch",
-                "Launch an installed Android app by package name.",
-                "app",
-                "physical_action",
-                true,
                 appLaunchSchema(),
                 (arguments, callCount) -> {
                     String packageName = arguments.optString("packageName", "");
@@ -635,10 +489,6 @@ final class CommandRuntime {
 
         register(
                 "url.open",
-                "Open a web URL, Android deep link, geo URI, navigation URI, telephone URI, or another registered safe URI scheme.",
-                "app",
-                "physical_action",
-                true,
                 urlOpenSchema(),
                 (arguments, callCount) -> {
                     String url = arguments.optString("url", "");
@@ -650,10 +500,6 @@ final class CommandRuntime {
 
         register(
                 "location.get",
-                "Get the phone's current location with timestamp and accuracy. Returns setup guidance when location permission is unavailable.",
-                "location",
-                "read_only",
-                false,
                 locationGetSchema(),
                 (arguments, callCount) -> {
                     int timeoutMs = arguments.optInt("timeoutMs", 7000);
@@ -665,19 +511,11 @@ final class CommandRuntime {
 
         register(
                 "clipboard.get",
-                "Read plain text from the Android clipboard when Android permits PickPico clipboard access.",
-                "clipboard",
-                "read_only",
-                false,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.clipboardGet(callCount));
 
         register(
                 "clipboard.set",
-                "Put plain text onto the Android clipboard.",
-                "clipboard",
-                "clipboard_write",
-                true,
                 clipboardSetSchema(),
                 (arguments, callCount) -> {
                     String text = arguments.optString("text", "");
@@ -689,10 +527,6 @@ final class CommandRuntime {
 
         register(
                 "contacts.search",
-                "Search the owner's Android contacts by display name and return stable contact IDs.",
-                "contacts",
-                "read_only",
-                false,
                 contactsSearchSchema(),
                 (arguments, callCount) -> {
                     String query = arguments.optString("query", "");
@@ -708,10 +542,6 @@ final class CommandRuntime {
 
         register(
                 "contacts.get",
-                "Read one Android contact including phone numbers and email addresses.",
-                "contacts",
-                "read_only",
-                false,
                 contactGetSchema(),
                 (arguments, callCount) -> {
                     validateNumericId(arguments.optString("id", ""), "contacts.get id");
@@ -720,10 +550,6 @@ final class CommandRuntime {
 
         register(
                 "calendar.list",
-                "List Android calendar events in a time range and return available calendar IDs for future writes.",
-                "calendar",
-                "read_only",
-                false,
                 calendarListSchema(),
                 (arguments, callCount) -> {
                     long start = arguments.optLong("startEpochMs", System.currentTimeMillis());
@@ -743,10 +569,6 @@ final class CommandRuntime {
 
         register(
                 "calendar.get",
-                "Read one Android calendar event by event ID.",
-                "calendar",
-                "read_only",
-                false,
                 calendarEventIdSchema(),
                 (arguments, callCount) -> {
                     validateNumericId(arguments.optString("eventId", ""), "calendar.get eventId");
@@ -755,10 +577,6 @@ final class CommandRuntime {
 
         register(
                 "calendar.create",
-                "Create an Android calendar event. The owner approval policy applies before the write.",
-                "calendar",
-                "calendar_write",
-                true,
                 calendarCreateSchema(),
                 (arguments, callCount) -> {
                     validateCalendarTimes(arguments, true);
@@ -773,10 +591,6 @@ final class CommandRuntime {
 
         register(
                 "calendar.update",
-                "Update fields on one Android calendar event. The owner approval policy applies before the write.",
-                "calendar",
-                "calendar_write",
-                true,
                 calendarUpdateSchema(),
                 (arguments, callCount) -> {
                     validateNumericId(arguments.optString("eventId", ""), "calendar.update eventId");
@@ -786,10 +600,6 @@ final class CommandRuntime {
 
         register(
                 "calendar.delete",
-                "Delete one Android calendar event. The owner approval policy applies before the write.",
-                "calendar",
-                "calendar_write",
-                true,
                 calendarEventIdSchema(),
                 (arguments, callCount) -> {
                     validateNumericId(arguments.optString("eventId", ""), "calendar.delete eventId");
@@ -798,10 +608,6 @@ final class CommandRuntime {
 
         register(
                 "file.pick",
-                "Ask the owner to choose one or more files with Android's system document picker, then import the selections into the PickPico workspace.",
-                "files",
-                "human_interaction",
-                false,
                 filePickSchema(),
                 (arguments, callCount) -> {
                     validatePickerArguments(arguments);
@@ -814,10 +620,6 @@ final class CommandRuntime {
 
         register(
                 "media.pick",
-                "Ask the owner to choose photos or videos with Android's system media picker, then import the selections into the PickPico workspace.",
-                "media",
-                "human_interaction",
-                false,
                 mediaPickSchema(),
                 (arguments, callCount) -> {
                     validatePickerArguments(arguments);
@@ -832,10 +634,6 @@ final class CommandRuntime {
 
         register(
                 "share.send",
-                "Open Android's share sheet for Agent-prepared text, a URL, or a PickPico workspace file. The human chooses the destination app/recipient.",
-                "share",
-                "external_communication",
-                true,
                 shareSendSchema(),
                 (arguments, callCount) -> {
                     String text = arguments.optString("text", "");
@@ -855,19 +653,11 @@ final class CommandRuntime {
 
         register(
                 "workspace.info",
-                "Return the PickPico workspace root, storage state, and available command-line runtimes.",
-                "workspace",
-                "read_only",
-                false,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.workspaceInfo(callCount));
 
         register(
                 "workspace.list",
-                "List files and directories under PickPico's private workspace root.",
-                "workspace",
-                "read_only",
-                false,
                 workspaceListSchema(),
                 (arguments, callCount) -> {
                     validateWorkspacePath(arguments.optString("path", "."));
@@ -884,10 +674,6 @@ final class CommandRuntime {
 
         register(
                 "workspace.read",
-                "Read one UTF-8 text file from PickPico's private workspace root.",
-                "workspace",
-                "read_only",
-                false,
                 workspaceReadSchema(),
                 (arguments, callCount) -> {
                     validateWorkspacePath(arguments.optString("path", ""));
@@ -900,10 +686,6 @@ final class CommandRuntime {
 
         register(
                 "workspace.write",
-                "Write one UTF-8 text file below PickPico's private workspace root, creating parent directories by default.",
-                "workspace",
-                "filesystem_write",
-                true,
                 workspaceWriteSchema(),
                 (arguments, callCount) -> {
                     validateWorkspacePath(arguments.optString("path", ""));
@@ -914,15 +696,12 @@ final class CommandRuntime {
                     return actions.workspaceWriteFile(arguments, callCount);
                 });
 
-        register("dev", "Development workbench: projects, files, npm registry installation, isolated JavaScript jobs with logs, source snapshots and time-limited public tunnels. Call action=info first. Lifecycle scripts/native builds are unsupported. Stop project jobs before file edits/install/restore. Jobs return jobId; poll job.status and read job.logs. Tunnel allocation is not external verification.",
-                "runtime", "arbitrary_process", true, DevWorkbench.schema(),
+        register(
+                "dev",
+                DevWorkbench.schema(),
                 (arguments, callCount) -> actions.development(arguments, callCount));
         register(
                 "node.start",
-                "Start one Node.js workspace entry point in PickPico's isolated :node runtime process.",
-                "runtime",
-                "process_start",
-                true,
                 nodeStartSchema(),
                 (arguments, callCount) -> {
                     validateWorkspacePath(arguments.optString("entry", ""));
@@ -931,64 +710,36 @@ final class CommandRuntime {
 
         register(
                 "node.status",
-                "Return the current PickPico Node.js runtime process state.",
-                "runtime",
-                "read_only",
-                false,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.nodeStatus(callCount));
 
         register(
                 "node.stop",
-                "Stop the isolated PickPico Node.js runtime process.",
-                "runtime",
-                "process_control",
-                true,
                 nodeStopSchema(),
                 (arguments, callCount) -> actions.nodeStop(arguments, callCount));
 
         register(
                 "app.update",
-                "Download, verify, and hand a newer PickPico APK to Android's package installer.",
-                "app",
-                "software_update",
-                true,
                 appUpdateSchema(),
                 (arguments, callCount) -> actions.appUpdate(arguments, callCount));
 
         register(
                 "app.update_check",
-                "Check PickPico's configured update channel and report whether a newer signed APK is available.",
-                "app",
-                "read_only",
-                false,
                 appUpdateChannelSchema(),
                 (arguments, callCount) -> actions.appUpdateCheck(arguments, callCount));
 
         register(
                 "app.update_latest",
-                "Resolve the latest PickPico release from the configured update channel and start the verified self-update flow.",
-                "app",
-                "software_update",
-                true,
                 appUpdateChannelSchema(),
                 (arguments, callCount) -> actions.appUpdateLatest(arguments, callCount));
 
         register(
                 "app.update_status",
-                "Return PickPico self-update progress, setup requirements, and installer status.",
-                "app",
-                "read_only",
-                false,
                 noArgumentsSchema(),
                 (arguments, callCount) -> actions.appUpdateStatus(callCount));
 
         register(
                 "process.run",
-                "Run one predefined diagnostic process. Arbitrary shell strings and arguments are rejected.",
-                "process",
-                "restricted_process",
-                true,
                 new JSONObject()
                         .put("type", "object")
                         .put("properties", new JSONObject()
@@ -1014,10 +765,6 @@ final class CommandRuntime {
 
         register(
                 "process.exec",
-                "Execute a Linux shell command inside MCPocket's Android app sandbox.",
-                "process",
-                "arbitrary_process",
-                true,
                 execCommandSchema(),
                 (arguments, callCount) -> {
                     validateExecArguments(arguments);
@@ -1026,21 +773,14 @@ final class CommandRuntime {
 
         register(
                 "process.output",
-                "Read captured stdout/stderr and status for a background process session.",
-                "process",
-                "read_only",
-                false,
                 processSessionSchema(false),
                 (arguments, callCount) -> actions.readProcessOutput(arguments, callCount));
 
         register(
                 "process.stop",
-                "Stop a background process session started by process.exec with background=true.",
-                "process",
-                "process_control",
-                true,
                 processSessionSchema(true),
                 (arguments, callCount) -> actions.killProcessSession(arguments, callCount));
+        requireCompleteCatalog();
     }
 
     JSONObject list() throws JSONException {
@@ -1134,9 +874,10 @@ final class CommandRuntime {
         Command command = commands.get(id);
         if (command == null) throw new CommandInputException("Unknown capability: " + id);
         JSONObject schema = new JSONObject(command.inputSchema.toString());
-        if ("human.help".equals(id)) schema.getJSONObject("properties").getJSONObject("wait").put("default", false);
-        if ("ui.inspect".equals(id)) schema.getJSONObject("properties").getJSONObject("compact").put("default", true);
-        if (id.equals("ui.action") || id.equals("ui.type") || id.equals("ui.scroll")) {
+        for (Map.Entry<String, Object> entry : command.spec.directDefaults.entrySet()) {
+            schema.getJSONObject("properties").getJSONObject(entry.getKey()).put("default", entry.getValue());
+        }
+        if (command.spec.requiresObservation) {
             JSONArray required = schema.optJSONArray("required");
             if (required == null) required = new JSONArray();
             schema.put("required", required.put("observationId"));
@@ -1317,70 +1058,8 @@ final class CommandRuntime {
     }
 
     private static String searchAliases(String commandId) {
-        switch (commandId) {
-            case "screen.capture":
-                return "screenshot display screen pixels see look observe visual app canvas image 截圖 螢幕 畫面 看 看看 視覺";
-            case "camera.capture":
-                return "camera photo picture photograph see physical world lens 相機 拍照 照片 攝影";
-            case "ui.inspect":
-                return "accessibility semantic ui tree inspect understand app screen controls text 介面 結構 元件 讀畫面";
-            case "ui.action":
-                return "click tap press back home recents control interact app ui 點 點擊 按 操作 返回 首頁";
-            case "ui.perform":
-                return "wait find click tap type scroll verify dynamic on device 等待 尋找 按鈕 操作 動態 捲動 確認";
-            case "ui.type":
-                return "type text enter input edit field keyboard form ui 輸入 打字 文字 表單";
-            case "ui.scroll":
-                return "scroll swipe move page feed list up down left right ui 捲動 滾動 下滑 上滑 左滑 右滑";
-            case "human.help":
-                return "human help ask person handoff physical action assistance nearby owner 人類 求助 幫忙 協助 請人";
-            case "notification.list":
-            case "notification.get":
-                return "notification notifications alert message inbox read";
-            case "notification.reply":
-                return "notification reply respond message remoteinput chat";
-            case "notification.invoke_action":
-            case "notification.actions":
-                return "notification action button interact approve dismiss open";
-            case "app.list":
-            case "app.launch":
-                return "application apps installed launch open start package";
-            case "location.get":
-                return "gps location position where map coordinates latitude longitude 定位 位置 在哪裡 地圖 經緯度";
-            case "clipboard.get":
-            case "clipboard.set":
-                return "clipboard copy paste text";
-            case "contacts.search":
-                return "contacts search find lookup address book person people name contact 通訊錄 聯絡人 搜尋 尋找 姓名";
-            case "contacts.get":
-                return "contact details phone email address person contact info 聯絡人 詳細 電話 email 地址";
-            case "calendar.list":
-            case "calendar.get":
-                return "calendar event events schedule agenda appointment meeting read 日曆 行事曆 行程 會議 約會";
-            case "calendar.create":
-            case "calendar.update":
-            case "calendar.delete":
-                return "calendar event schedule appointment meeting create update edit delete add 日曆 行事曆 行程 新增 修改 刪除";
-            case "file.pick":
-                return "file picker choose select upload document pdf zip browse 檔案 選擇 上傳 文件";
-            case "media.pick":
-                return "photo video media picker gallery choose select image 相簿 圖片 照片 影片 選擇";
-            case "share.send":
-                return "share send handoff android app text url file line gmail messenger 分享 傳送 傳給";
-            case "workspace.list":
-            case "workspace.read":
-            case "workspace.write":
-                return "file files filesystem workspace storage read write";
-            case "process.exec":
-            case "process.run":
-            case "process.output":
-            case "process.stop":
-                return "shell process command terminal execute linux script runtime";
-            case "phone.extend_unlock":
-                return "extend unlock keep unlocked lock timeout delay screen lock 延長解鎖 延遲鎖定 保持解鎖 免解鎖";
-            default:
-                return "";
-        }
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(commandId);
+        return spec == null ? "" : spec.aliases;
     }
 
     private static final class SearchMatch {
@@ -1576,20 +1255,24 @@ final class CommandRuntime {
         }
     }
 
-    private void register(
-            String id,
-            String description,
-            String category,
-            String risk,
-            boolean sideEffect,
-            JSONObject inputSchema,
-            Handler handler) {
+    private void register(String id, JSONObject inputSchema, Handler handler) {
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(id);
+        if (spec == null) {
+            throw new IllegalStateException("Capability is missing from CapabilityCatalog: " + id);
+        }
         if (commands.containsKey(id)) {
             throw new IllegalArgumentException("Duplicate command: " + id);
         }
         HomePulse.registerCapability(id);
-        commands.put(id, new Command(
-                id, description, category, risk, sideEffect, inputSchema, handler));
+        commands.put(id, new Command(spec, inputSchema, handler));
+    }
+
+    private void requireCompleteCatalog() {
+        for (String id : CapabilityCatalog.ids()) {
+            if (!commands.containsKey(id)) {
+                throw new IllegalStateException("CapabilityCatalog entry has no handler: " + id);
+            }
+        }
     }
 
     private synchronized void remember(String executionId, JSONObject execution) throws JSONException {

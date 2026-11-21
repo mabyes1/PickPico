@@ -4,101 +4,19 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-/** Small vocabulary shared by top-level discovery and deterministic fallback search. */
+/** Tool names and labels from CapabilityCatalog, plus deterministic intent routing for search. */
 final class CapabilityIndex {
-    static final Set<String> DIRECT = new LinkedHashSet<>(Arrays.asList(
-            "phone.status", "picoadb.status", "picoadb.discover", "picoadb.battery_diagnostics",
-            "picoadb.shell", "picoadb.exec", "picoadb.set_enabled", "picoadb.authorize_control",
-            "phone.wake", "phone.home", "camera.capture", "phone.speak",
-            "human.help", "human.help.status", "notification.list", "notification.reply",
-            "ui.inspect", "ui.perform", "ui.action", "ui.type", "ui.scroll", "screen.capture",
-            "app.list", "app.launch", "url.open", "location.get"));
+    /** Capabilities published as their own MCP tools; see CapabilityCatalog. */
+    static final Set<String> DIRECT = CapabilityCatalog.DIRECT;
+
     static String tool(String id) {
-        if (DIRECT.contains(id)) return id.replace('.', '_');
-        switch (id) {
-            case "dev": return "dev";
-            case "node.info": return "server_info";
-            case "capability.list": return "capability_list";
-            case "capability.status": return "capability_status";
-            case "policy.status": return "policy_status";
-            default: return "command_run";
-        }
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(id);
+        return spec == null ? "command_run" : spec.tool;
     }
+
     static String label(String id) {
-        switch (id) {
-            case "guide.get": return "Read guideId: picoadb.connect, app.operate, ui.find_and_fill, ui.recover";
-            case "node.info": return "Device and connection information";
-            case "phone.status": return "Battery, network and storage";
-            case "picoadb.status": return "ADB connection, pairing and systemControl; setup guide: guide.get(picoadb.connect)";
-            case "picoadb.discover": return "Scan for Wireless Debugging endpoints";
-            case "picoadb.battery_diagnostics": return "Collect full privileged battery diagnostics";
-            case "picoadb.shell": return "Run an ADB shell command with Android shell access";
-            case "picoadb.exec": return "ADB push/pull/install/shell; self-update: app.update_latest";
-            case "picoadb.set_enabled": return "Toggle Developer options and Wi-Fi ADB without opening Settings; requires one-time picoadb.authorize_control";
-            case "picoadb.authorize_control": return "Grant direct Developer options control once through paired ADB; permission persists when ADB is off";
-            case "capability.list": return "All capability names and availability";
-            case "capability.status": return "Exact input schema and availability";
-            case "policy.status": return "Local approval policy";
-            case "phone.ring": return "Start or stop a find-phone ring";
-            case "phone.lock": return "Lock the screen";
-            case "phone.unlock": return "Fingerprint once per work session; activity renews unlock across updates";
-            case "phone.wake": return "Wake display; does not unlock or navigate";
-            case "phone.home": return "Wake, request system unlock, then go Home";
-            case "phone.extend_unlock": return "Extend unlock timeout so the phone stays unlocked when screen turns off";
-            case "camera.capture": return "Take a camera photo, not a screenshot";
-            case "phone.notify": return "Post a phone notification";
-            case "phone.speak": return "Speak text aloud";
-            case "audio.status": return "Read media, ring, alarm and notification volume";
-            case "audio.set": return "Set one audio stream volume percentage";
-            case "microphone.record": return "Record a short microphone clip";
-            case "human.help": return "Ask the nearby human for one step";
-            case "human.help.status": return "Read a human-help response by requestId";
-            case "notification.list": return "List active notifications";
-            case "notification.get": return "Read one notification by key";
-            case "notification.dismiss": return "Clear one notification, or batch-clear all with a saved digest";
-            case "notification.actions": return "Read notification buttons and reply options";
-            case "notification.invoke_action": return "Invoke a discovered notification button";
-            case "notification.reply": return "Send a reply via a notification";
-            case "ui.inspect": return "Read the current UI and observationId";
-            case "ui.perform": return "Find/wait/scroll/act/verify on phone in one call; packageName + stable selector";
-            case "ui.action": return "Click/long-press a UI target or screenshot point; back/home/recents";
-            case "ui.type": return "Type via a UI selector or the focused input connection";
-            case "ui.scroll": return "Scroll a UI container or swipe between screenshot points";
-            case "screen.capture": return "Take a screen image";
-            case "app.list": return "Find installed apps and package names";
-            case "app.launch": return "Open an installed app by package name";
-            case "url.open": return "Open a URL or supported app link";
-            case "location.get": return "Read current location and accuracy";
-            case "clipboard.get": return "Read clipboard text";
-            case "clipboard.set": return "Replace clipboard text";
-            case "contacts.search": return "Find contacts by name";
-            case "contacts.get": return "Read contact details by discovered id";
-            case "calendar.list": return "Read calendar events in a time range";
-            case "calendar.get": return "Read an event by eventId";
-            case "calendar.create": return "Create a calendar event";
-            case "calendar.update": return "Edit an event by eventId";
-            case "calendar.delete": return "Delete an event by eventId";
-            case "file.pick": return "Ask the human to select files";
-            case "media.pick": return "Ask the human to select photos or videos";
-            case "share.send": return "Open share sheet; human selects destination";
-            case "workspace.info": return "Phone workspace and installed runtimes";
-            case "workspace.list": return "List phone workspace files";
-            case "workspace.read": return "Read a chunk of a workspace text file";
-            case "workspace.write": return "Write or append workspace text";
-            case "node.start": return "Start a workspace Node.js program";
-            case "dev": return "Develop projects: install packages, run jobs, logs, snapshots and public tunnels";
-            case "node.status": return "Read Node.js program state";
-            case "node.stop": return "Stop the Node.js program";
-            case "app.update": return "Install a newer PickPico APK from URL with matching package and signing certificate";
-            case "app.update_check": return "Check for a PickPico update";
-            case "app.update_latest": return "Install latest PickPico update";
-            case "app.update_status": return "Read PickPico installation progress";
-            case "process.run": return "Run a predefined diagnostic";
-            case "process.exec": return "Run a phone shell command";
-            case "process.output": return "Read process output using offsets";
-            case "process.stop": return "Stop a process session";
-            default: return id;
-        }
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(id);
+        return spec == null ? id : spec.label;
     }
 
     /** Prefer explicit task intent; no substring matching for English words. */

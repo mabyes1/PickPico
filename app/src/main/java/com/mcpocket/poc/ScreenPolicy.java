@@ -30,24 +30,12 @@ final class ScreenPolicy {
 
     static Tier tier(String commandId, JSONObject arguments) {
         if (commandId == null) return Tier.BACKGROUND;
-        switch (commandId) {
-            case "ui.inspect":
-            case "ui.perform":
-            case "ui.action":
-            case "ui.type":
-            case "ui.scroll":
-            case "screen.capture":
-            case "app.launch":
-            case "url.open":
-            case "phone.home":
-                return Tier.INTERACTIVE_UNLOCKED;
-            case "phone.extend_unlock": {
-                String action = arguments == null ? "extend" : arguments.optString("action", "extend");
-                return "extend".equals(action) ? Tier.UNLOCKED_ONLY : Tier.BACKGROUND;
-            }
-            default:
-                return Tier.BACKGROUND;
+        if ("phone.extend_unlock".equals(commandId)) {
+            String action = arguments == null ? "extend" : arguments.optString("action", "extend");
+            return "extend".equals(action) ? Tier.UNLOCKED_ONLY : Tier.BACKGROUND;
         }
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(commandId);
+        return spec != null && spec.interactive ? Tier.INTERACTIVE_UNLOCKED : Tier.BACKGROUND;
     }
 
     /**

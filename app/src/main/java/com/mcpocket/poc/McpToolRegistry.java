@@ -343,13 +343,15 @@ final class McpToolRegistry {
         for (String id : CapabilityIndex.DIRECT) {
             String name = CapabilityIndex.tool(id);
             JSONObject schema = runtime.schema(id);
+            CapabilityCatalog.Spec spec = CapabilityCatalog.find(id);
             Handler handler = (arguments, callCount) -> {
                 JSONObject input = new JSONObject(arguments.toString());
-                if ("human.help".equals(id) && !input.has("wait")) input.put("wait", false);
-                if ("ui.inspect".equals(id) && !input.has("compact")) input.put("compact", true);
+                for (java.util.Map.Entry<String, Object> entry : spec.directDefaults.entrySet()) {
+                    if (!input.has(entry.getKey())) input.put(entry.getKey(), entry.getValue());
+                }
                 return runtime.execute(id, input, callCount);
             };
-            register(name, directDescription(id), schema, handler);
+            register(name, spec.directDescription(), schema, handler);
         }
     }
 
@@ -440,20 +442,6 @@ final class McpToolRegistry {
         return false;
     }
 
-    private static String directDescription(String id) {
-        String text = CapabilityIndex.label(id) + ".";
-        if (id.equals("ui.inspect")) return text + " Compact; query/offset filter or page nodes. Missing nodes: screen_capture for visual targeting.";
-        if (id.equals("ui.action")) return text + " Use selector from ui_inspect, or point from screen_capture for click/long_click. Global actions take no target.";
-        if (id.equals("ui.type")) return text + " Selector: append=false replaces text. Visual: focus the field, capture again, then focused=true and textMode=insert/replace (Android 13+).";
-        if (id.equals("ui.scroll")) return text + " Use selector+direction, or swipe from screen_capture; swipe is finger travel in original pixels.";
-        if (id.equals("screen.capture")) return text + " Returns original width/height and one-action observationId (60s) when visualActionsAvailable=true; use original pixels for point/swipe, focusedInput for typing.";
-        if (id.equals("phone.home")) return text + " May await the owner's system authentication. Do not use when already in the desired app.";
-        if (id.equals("human.help")) return text + " Returns requestId immediately by default; use human_help_status to resume. Request only the blocked step.";
-        if (id.equals("human.help.status")) return text + " Supports a bounded wait; after a response verify the task state before continuing.";
-        if (id.equals("phone.speak")) return text + " May raise very low media volume while respecting silent/DND.";
-        if (id.equals("notification.reply")) return text + " Use a real key from notification_list and the intended reply text.";
-        return text;
-    }
 
     private static JSONObject annotations(String name) throws JSONException {
         boolean read = java.util.Arrays.asList("server_info", "capability_search", "capability_list", "capability_status", "policy_status",
