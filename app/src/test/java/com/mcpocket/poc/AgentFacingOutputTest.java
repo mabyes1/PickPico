@@ -88,6 +88,38 @@ public final class AgentFacingOutputTest {
         assertEquals(java.util.Arrays.asList(LocalUiOperation.ANY_PACKAGE, "com.samsung.android.lool"), probed);
     }
 
+    /** A phone whose screen after a tap shows frames from a script, one per observation. */
+    private static final class ScriptedPhone implements LocalUiOperation.Driver {
+        final String[] frames; final String afterPackage; int observed; long time;
+        ScriptedPhone(String afterPackage, String... frames) { this.afterPackage = afterPackage; this.frames = frames; }
+        public JSONObject step(JSONObject request, boolean execute) throws Exception {
+            if (execute) return new JSONObject().put("status", "performed").put("performed", true)
+                    .put("screen", new JSONArray().put("before"));
+            String frame = frames[Math.min(observed++, frames.length - 1)];
+            if (frame.equals("switching")) return new JSONObject().put("status", "blocked").put("errorCode", "APP_NOT_FOREGROUND");
+            return new JSONObject().put("status", "observed").put("screen", new JSONArray().put(frame));
+        }
+        public long now() { return time; }
+        public void pause(long millis) { time += millis; }
+        public void checkCancelled() { }
+    }
+
+    @Test public void afterScreenIsTakenOnceTheTransitionSettles() throws Exception {
+        ScriptedPhone phone = new ScriptedPhone(null, "before", "half", "search", "search");
+        JSONObject result = LocalUiOperation.run(new JSONObject().put("packageName", "test.app").put("action", "click")
+                .put("selector", new JSONObject().put("text", "Search")), phone);
+        assertEquals("[\"search\"]", result.getJSONArray("screen").toString());
+        assertTrue(phone.time < 1200);
+    }
+
+    @Test public void verificationWaitsThroughAnAppSwitch() throws Exception {
+        ScriptedPhone phone = new ScriptedPhone(null, "switching", "switching", "details");
+        JSONObject result = LocalUiOperation.run(new JSONObject().put("packageName", "test.app").put("action", "click")
+                .put("selector", new JSONObject().put("text", "Battery"))
+                .put("expect", new JSONObject().put("selector", new JSONObject().put("text", "Details"))), phone);
+        assertTrue(result.getBoolean("verified"));
+    }
+
     @Test public void notificationItemsDropEmptyAndRepeatedFields() throws Exception {
         JSONObject item = McpNotificationListenerService.listItem(new JSONObject()
                 .put("key", "k").put("appLabel", "LINE").put("packageName", "jp.naver.line.android")

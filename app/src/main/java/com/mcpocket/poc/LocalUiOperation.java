@@ -98,18 +98,25 @@ final class LocalUiOperation {
         // Looking is safe in any app: a tap often lands in another package (share sheet,
         // browser, a vendor settings page). expect.packageName pins where it must land.
         probe.put("packageName", expect != null && expect.has("packageName") ? expect.getString("packageName") : ANY_PACKAGE);
+        Object before = step.opt("screen");
         do {
             driver.checkCancelled();
             JSONObject after = driver.step(probe, false);
             result.put("after", after);
-            if (expect == null) break;
+            if (expect == null) {
+                if (performed) settle(driver, probe, result, before, deadline);
+                break;
+            }
             boolean matched = "observed".equals(after.optString("status"));
             JSONObject target = after.optJSONObject("target");
             if (expect.has("checked")) matched &= target != null && target.optBoolean("checkable")
                     && target.optBoolean("checked") == expect.getBoolean("checked");
             if (expect.has("enabled")) matched &= target != null && target.optBoolean("enabled") == expect.getBoolean("enabled");
             if (matched) return finish(result.put("status", "completed").put("verified", true), started, scrolls, driver);
-            if ("blocked".equals(after.optString("status")) || "ambiguous".equals(after.optString("status"))) break;
+            // A tap that opens or returns to another app passes through other windows first.
+            boolean switching = "blocked".equals(after.optString("status"))
+                    && "APP_NOT_FOREGROUND".equals(after.optString("errorCode"));
+            if (!switching && ("blocked".equals(after.optString("status")) || "ambiguous".equals(after.optString("status")))) break;
             if (driver.now() >= deadline) break;
             driver.pause(Math.min(150, Math.max(1, deadline - driver.now())));
         } while (true);
@@ -119,6 +126,32 @@ final class LocalUiOperation {
         }
         return finish(result, started, scrolls, driver);
     }
+
+    /**
+     * Without expect the after screen is the only evidence, so do not hand back a frame from
+     * the middle of a transition: wait for the screen to change from before the action and
+     * then hold still for one poll, at most SETTLE_MS.
+     */
+    private static void settle(Driver driver, JSONObject probe, JSONObject result, Object before, long deadline) throws Exception {
+        JSONObject after = result.getJSONObject("after");
+        if (!after.has("screen")) return;
+        long until = Math.min(deadline, driver.now() + SETTLE_MS);
+        String previous = after.get("screen").toString();
+        boolean changed = before == null || !previous.equals(before.toString());
+        for (int polls = 0; polls < 12 && driver.now() < until; polls++) {
+            driver.pause(Math.min(150, Math.max(1, until - driver.now())));
+            driver.checkCancelled();
+            JSONObject next = driver.step(probe, false);
+            if (!next.has("screen")) return;
+            result.put("after", next);
+            String current = next.get("screen").toString();
+            if (changed && current.equals(previous)) return;
+            changed |= before == null || !current.equals(before.toString());
+            previous = current;
+        }
+    }
+
+    private static final long SETTLE_MS = 1200;
 
     private static JSONObject timeout(JSONObject step, boolean performed) throws JSONException {
         return step.put("status", "timed_out").put("performed", performed).put("isError", true)

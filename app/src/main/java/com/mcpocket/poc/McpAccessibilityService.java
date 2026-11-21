@@ -712,8 +712,11 @@ public final class McpAccessibilityService extends AccessibilityService {
     }
 
     private static JSONObject localBlocked(String code, String pkg) throws JSONException {
-        return new JSONObject().put("status", "blocked").put("isError", true).put("performed", false)
+        JSONObject blocked = new JSONObject().put("status", "blocked").put("isError", true).put("performed", false)
                 .put("errorCode", code).put("packageName", pkg).put("executionState", "not_started");
+        if ("APP_NOT_FOREGROUND".equals(code) && !pkg.isEmpty()) blocked.put("next",
+                "Foreground app is " + pkg + ". If your previous step opened it, retry with packageName " + pkg + ".");
+        return blocked;
     }
 
     private static AccessibilityNodeInfo findNode(McpAccessibilityService service, JSONObject selector) {
