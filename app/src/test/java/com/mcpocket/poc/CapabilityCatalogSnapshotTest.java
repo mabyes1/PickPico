@@ -61,7 +61,7 @@ public final class CapabilityCatalogSnapshotTest {
         Files.write(out.toPath(), actual.getBytes(StandardCharsets.UTF_8));
         File golden = new File("src/test/resources/capability-snapshot.json");
         assertEquals("Agent-visible capability metadata changed; diff build/capability-snapshot.json against the golden file",
-                new String(Files.readAllBytes(golden.toPath()), StandardCharsets.UTF_8), actual);
+                new String(Files.readAllBytes(golden.toPath()), StandardCharsets.UTF_8).replace("\r\n", "\n"), actual);
     }
 
     private static JSONObject call(McpToolRegistry tools, String name, JSONObject args) throws Exception {
