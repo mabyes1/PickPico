@@ -1159,6 +1159,12 @@ final class CommandRuntime {
     }
 
     private static void validateBeforeApproval(String id, JSONObject args) {
+        if (id.equals("ui.action") && !args.has("observationId")
+                && !java.util.Arrays.asList("back", "home", "recents").contains(args.optString("action"))) {
+            throw new CommandInputException(args.has("point")
+                    ? "Point actions need the observationId from the screen_capture the point was read from"
+                    : "Selector actions need the observationId from the ui_inspect that chose the target; back/home/recents need none");
+        }
         if (id.equals("ui.perform")) {
             try { LocalUiOperation.validate(args); }
             catch (JSONException error) { throw new CommandInputException(error.getMessage()); }
@@ -1788,7 +1794,11 @@ final class CommandRuntime {
                         .put("packageName", new JSONObject()
                                 .put("type", "string")
                                 .put("minLength", 1)
-                                .put("maxLength", 255)))
+                                .put("maxLength", 255))
+                        .put("fresh", new JSONObject()
+                                .put("type", "boolean")
+                                .put("default", false)
+                                .put("description", "Start from the app's main screen instead of resuming the page it was left on.")))
                 .put("required", new JSONArray().put("packageName"))
                 .put("additionalProperties", false);
     }

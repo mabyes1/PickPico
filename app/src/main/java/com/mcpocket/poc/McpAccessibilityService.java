@@ -357,6 +357,13 @@ public final class McpAccessibilityService extends AccessibilityService {
 
     static synchronized JSONObject action(JSONObject arguments, long callCount) throws JSONException {
         McpAccessibilityService service = requireService();
+        String requested = arguments.optString("action", "");
+        boolean global = "back".equals(requested) || "home".equals(requested) || "recents".equals(requested);
+        if (!global && !arguments.has("observationId")) {
+            throw new CommandRuntime.CommandInputException(arguments.has("point")
+                    ? "Point actions need the observationId from the screen_capture the point was read from"
+                    : "Selector actions need the observationId from the ui_inspect that chose the target; back/home/recents need none");
+        }
         if (arguments.has("point")) return visualOperation(service, arguments, callCount, "point");
         VisualUiController.invalidate();
         requireObservation(service, arguments);

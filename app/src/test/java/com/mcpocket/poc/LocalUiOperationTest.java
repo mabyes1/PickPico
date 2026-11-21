@@ -75,6 +75,7 @@ public final class LocalUiOperationTest {
             else {
                 JSONObject result = LocalUiOperation.run(request("click"), phone);
                 assertEquals(failure.equals("timeout") ? "timed_out" : failure, result.getString("status"));
+                if (phone.blocked) assertEquals("APP_NOT_FOREGROUND", result.getString("errorCode"));
                 assertEquals(0, phone.clicks); assertTrue(phone.time <= 600);
             }
         }

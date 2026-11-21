@@ -110,6 +110,7 @@ final class AndroidAgentActions {
                     .put("toolCallCount", callCount);
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        if (arguments.optBoolean("fresh", false)) launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
         if (!AgentAttention.canStartActivityNow(context)) {
             AgentInboxStore.add(context, "app.launch", "Open app", packageName);
             int notificationId = postActionNotification(

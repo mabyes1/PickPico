@@ -239,8 +239,7 @@ final class CapabilityCatalog {
                 .direct()
                 .hyper()
                 .interactive()
-                .requiresObservation()
-                .hint("Use selector from ui_inspect, or point from screen_capture for click/long_click. Global actions take no target.")
+                .hint("Use selector from ui_inspect, or point from screen_capture for click/long_click; both need that observationId. back/home/recents need no observationId.")
                 .aliases("click tap press back home recents control interact app ui 點 點擊 按 操作 返回 首頁"));
         add(cap("ui.type", "ui", "ui_action", true)
                 .label("Type via a UI selector or the focused input connection")

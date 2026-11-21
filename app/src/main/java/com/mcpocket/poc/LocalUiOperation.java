@@ -55,6 +55,14 @@ final class LocalUiOperation {
             first = false;
             step = driver.step(args, !"wait".equals(args.getString("action")));
             String state = step.optString("status");
+            // Right after app_launch the previous app is still in front for a moment.
+            if ("blocked".equals(state) && "APP_NOT_FOREGROUND".equals(step.optString("errorCode"))
+                    && driver.now() < deadline) {
+                driver.pause(Math.min(150, Math.max(1, deadline - driver.now())));
+                // Still not in front at the deadline: report that, not a generic timeout.
+                if (driver.now() >= deadline) return finish(step, started, scrolls, driver);
+                continue;
+            }
             if ("blocked".equals(state) || "ambiguous".equals(state) || "failed".equals(state)
                     || "unknown".equals(state)) return finish(step, started, scrolls, driver);
             if ("performed".equals(state) || "observed".equals(state)) break;

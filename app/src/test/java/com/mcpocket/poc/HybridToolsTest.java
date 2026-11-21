@@ -98,8 +98,16 @@ public final class HybridToolsTest {
         verify(actions,never()).requestApproval(anyString(),anyString(),anyString(),any(),anyLong());
     }
     @Test public void missingObservationRejectsDirectUiBeforeDispatch() throws Exception {
-        assertTrue(call("ui_action",new JSONObject().put("agent","Test 1").put("action","back")).getBoolean("isError"));
+        assertTrue(call("ui_action",new JSONObject().put("agent","Test 1").put("action","click")
+                .put("selector",new JSONObject().put("text","Save"))).getBoolean("isError"));
+        assertTrue(call("ui_action",new JSONObject().put("agent","Test 1").put("action","click")
+                .put("point",new JSONObject().put("x",1).put("y",2))).getBoolean("isError"));
         verify(actions,never()).onAgentCommandStarted(anyString());
+        verify(actions,never()).uiAction(any(),anyLong());
+    }
+    @Test public void globalBackNeedsNoObservation() throws Exception {
+        call("ui_action",new JSONObject().put("agent","Test 1").put("action","back"));
+        verify(actions).uiAction(any(),anyLong());
     }
     @Test public void directHelpReturnsTrackableWaitButLegacyRetainsDefault() throws Exception {
         when(actions.humanHelp(any(),anyLong())).thenAnswer(i -> new JSONObject().put("status","waiting_human").put("requestId","hh-test").put("receivedWait",i.<JSONObject>getArgument(0).optBoolean("wait",true)));
