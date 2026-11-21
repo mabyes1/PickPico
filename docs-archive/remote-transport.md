@@ -38,19 +38,9 @@ Local MCP 另外監聽 `0.0.0.0:8765`，同時供區域網路與 loopback 使用
 
 `/mcp` 支援 POST，另接受 OPTIONS；這不是一般可直接在瀏覽器閱讀的網頁，也不是 GET SSE 訂閱端點。
 
-對 `/v3` 請求，Relay 加入 `X-PickPico-Tool-Profile: thin-v1`，由手機選擇工具清單。版本路徑不會建立另一支手機或另一份能力執行器。
+對 `/v3`、`/v4` 請求，Relay 加入 `X-PickPico-Tool-Profile: thin-v1`，由手機選擇工具清單。各路徑共用同一支手機及能力執行器。
 
-0.16.75 起沿用 `thin-v1` 路由名稱，提供 30 個混合入口：12 個既有管理／探索工具，加上 18 個直接能力。完整分類見 [能力入口方案](mcp-tool-exposure-plan-2026-09-12.md)。
-
-```text
-server_info capability_search capability_list capability_status policy_status
-command_run command_status caller_register task_runtime_info task_create task_update task_status
-phone_status phone_wake phone_home camera_capture phone_speak human_help human_help_status
-notification_list notification_reply ui_inspect ui_action ui_type ui_scroll screen_capture
-app_list app_launch url_open location_get
-```
-
-`command_run.commandId` 列出全部 60 個合法 ID，說明包含其餘 38 個能力的短索引。直接 UI 動作必須帶最新 `observationId`；舊動態 ID 保留可選版本參數。`human_help` 預設先回傳 requestId，透過 `human_help_status` 接續；舊動態呼叫仍預設等待。新舊操作入口均要求 `agent` 模型名稱。
+工具名稱及 schema 以該入口的 `tools/list` 回應為準。需要其他能力時可查 `capability_search` 或 `capability_status`，再透過 `command_run` 呼叫。`ui_perform` 可在手機端定位並操作，舊 UI 入口的 observation 規則見 [手機端 UI 操作](ui-perform.md)。`human_help` 預設先回傳 requestId，可用 `human_help_status` 接續。
 
 ## 三種憑證，各自做什麼
 
@@ -80,9 +70,9 @@ Node ID 由 16 個隨機位元組產生；Relay secret 由 32 個隨機位元組
 | --- | --- |
 | 手機心跳間隔 | 10 秒 |
 | 手機等待心跳回覆 | 15 秒，失敗後嘗試重連 |
-| Relay 健康判定 | 心跳超過 35 秒不再視為健康連線 |
+| Relay 健康判定 | 35 秒內視為新鮮，status 以 120 秒判斷在線。喚醒後等待的連線須達到新鮮門檻 |
 | 收件確認 | 手機收到封包即回 ACK，之後才排入執行；ACK 不代表已執行或完成。 |
-| Relay 等待 ACK | 5 秒，未收到則回 `node_delivery_timeout` |
+| Relay 等待 ACK | 新鮮連線 5 秒，較舊連線 20 秒，未收到則回 `node_delivery_timeout` |
 | Relay 等待完整回應 | 最長 30 分鐘，超過回 `node_timeout` |
 | Android loopback HTTP 讀取等待 | 31 分鐘 |
 | RelayClient 執行池 | 2 個工作執行緒 |
@@ -92,7 +82,7 @@ HUMAN HELP 有自己的可續時閒置期限；30 分鐘是 Relay 的傳輸等�
 
 長時間執行的指令會占用工作執行緒，後續請求可能排隊。這版沒有為人工等待提供獨立執行池，也不能承諾大量並行時其他指令不受影響。
 
-同一 Node ID 的新連線會取代舊連線。已斷線的請求可能失敗；程式沒有保證跨網路切換時自動重播或只執行一次。MCP 的取消通知目前被接收並回應，不會據此終止已開始的能力。客戶端逾時後，應先確認實際結果再決定是否重試。
+同一 Node ID 的新連線會取代舊連線。Relay 只對明列的查詢類請求等待重連並重試一次。回應遺失時，具副作用的命令可能回 `executionState=unknown`，應先查手機狀態再決定是否重試。MCP 的取消通知目前回 202，工具的執行仍由手機端與傳輸狀態管理。詳見 [系統設計](../docs/system-design.md#遠端授權與請求轉送)。
 
 ## HTTP 與流量限制
 

@@ -107,7 +107,7 @@ Node.js 與背景程序由 Android App 承載，仍受系統生命週期、記�
 
 ## 更新的邊界
 
-APK 安裝前會檢查 SHA-256、套件名稱、簽章與版本，再交 Android 安裝器。下載網址目前接受 HTTP 與 HTTPS，並未強制 HTTPS；雜湊和簽章檢查也不代表 HTTP 本身經過加密。
+APK 安裝前檢查套件名稱、簽章憑證與版本相容性，再走 Android 安裝流程。已有 PicoADB 控制授權時可走 PicoADB 安裝分支。下載網址接受 HTTP 與 HTTPS。
 
 更新檢查預設使用使用者已設定的 Relay 加上 `/v1/update/latest`；也可以明確提供 `manifestUrl`。沒有設定來源時會回報錯誤，不連到專案私人的服務。自架 Relay 若沒有發布更新資料，更新檢查不會有可安裝版本。
 

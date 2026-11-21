@@ -16,3 +16,12 @@ relay/.dev.vars
 
 # Private deployment configuration
 relay/wrangler.local.jsonc
+
+# Local demo-video work and scratch output (kept on disk, not in git)
+/*.mp4
+/*.trf
+/*contactsheet*.jpg
+/_pickpico_*
+/render_pickpico_*.ps1
+/output/
+docs/*.rar
