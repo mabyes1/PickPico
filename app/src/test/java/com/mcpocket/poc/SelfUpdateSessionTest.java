@@ -73,8 +73,12 @@ public class SelfUpdateSessionTest {
                     SelfUpdateManager.installVerified(c, new File(c.getCacheDir(), "verified.apk"));
                     assertTrue(SelfUpdateState.read(c).has("debuggingBeforeUpdate"));
                     new NodeRestoreReceiver().onReceive(c, new android.content.Intent(android.content.Intent.ACTION_MY_PACKAGE_REPLACED));
-                } else assertThrows(IllegalStateException.class,
-                        () -> SelfUpdateManager.installVerified(c, new File(c.getCacheDir(), "verified.apk")));
+                } else {
+                    // ADB failure falls back to the installer session, which has no APK file here.
+                    assertThrows(java.io.FileNotFoundException.class,
+                            () -> SelfUpdateManager.installVerified(c, new File(c.getCacheDir(), "verified.apk")));
+                    assertTrue(SelfUpdateState.read(c).has("pairedAdbError"));
+                }
                 assertFalse(DeveloperOptionsControl.status(c).getBoolean("wirelessDebuggingEnabled"));
                 assertFalse(DeveloperOptionsControl.status(c).getBoolean("developerOptionsEnabled"));
                 assertFalse(SelfUpdateState.read(c).has("debuggingBeforeUpdate"));

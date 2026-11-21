@@ -274,23 +274,53 @@ final class SelfUpdateManager {
         }
     }
 
+    /** One way to hand a verified APK to Android; returns false when this path is not set up. */
+    interface InstallPath {
+        boolean install(Context context, File candidate) throws Exception;
+    }
+
     static void installVerified(Context context, File candidate) throws Exception {
+        installVerified(context, candidate, SelfUpdateManager::installWithPairedAdb, SelfUpdateManager::installWithSession);
+    }
+
+    /**
+     * Paired ADB installs without a confirmation tap, but it depends on Wireless Debugging,
+     * which Android can revoke or block per network. When it fails, the Android installer
+     * session still completes the update; the ADB failure is kept for diagnosis.
+     */
+    static void installVerified(Context context, File candidate, InstallPath pairedAdb, InstallPath session) throws Exception {
+        try {
+            if (pairedAdb.install(context, candidate)) return;
+        } catch (Exception error) {
+            String message = String.valueOf(error.getMessage());
+            JSONObject state = SelfUpdateState.read(context);
+            SelfUpdateState.put(state, "pairedAdbError", message.length() > 300 ? message.substring(0, 300) + "…" : message);
+            SelfUpdateState.write(context, state);
+        }
+        session.install(context, candidate);
+    }
+
+    private static boolean installWithPairedAdb(Context context, File candidate) throws Exception {
         PicoAdbManager adb = PicoAdbManager.get(context);
         JSONObject connection = adb.status();
-        if (connection.optBoolean("paired") && DeveloperOptionsControl.hasPermission(context)
-                && (connection.optBoolean("connected") || adb.isAutoReconnectEnabled())) {
-            JSONObject state = SelfUpdateState.read(context);
-            SelfUpdateState.put(state, "debuggingBeforeUpdate", DeveloperOptionsControl.status(context));
-            SelfUpdateState.put(state, "status", "installing"); SelfUpdateState.put(state, "running", true);
-            SelfUpdateState.put(state, "installMode", "paired_adb"); SelfUpdateState.write(context, state); ACTIVE.set(true);
-            try {
-                DeveloperOptionsControl.setEnabled(context, true);
-                JSONObject result = adb.execute(new JSONObject().put("args", new org.json.JSONArray()
-                        .put("install").put("-r").put(candidate.getCanonicalPath())).put("timeoutMs", 30000), false, 0);
-                if (!result.optBoolean("success")) throw new IllegalStateException(result.toString());
-                return;
-            } catch (Exception error) { ACTIVE.set(false); restoreDebugging(context); throw error; }
+        if (!connection.optBoolean("paired") || !DeveloperOptionsControl.hasPermission(context)
+                || !(connection.optBoolean("connected") || adb.isAutoReconnectEnabled())) {
+            return false;
         }
+        JSONObject state = SelfUpdateState.read(context);
+        SelfUpdateState.put(state, "debuggingBeforeUpdate", DeveloperOptionsControl.status(context));
+        SelfUpdateState.put(state, "status", "installing"); SelfUpdateState.put(state, "running", true);
+        SelfUpdateState.put(state, "installMode", "paired_adb"); SelfUpdateState.write(context, state); ACTIVE.set(true);
+        try {
+            DeveloperOptionsControl.setEnabled(context, true);
+            JSONObject result = adb.execute(new JSONObject().put("args", new org.json.JSONArray()
+                    .put("install").put("-r").put(candidate.getCanonicalPath())).put("timeoutMs", 30000), false, 0);
+            if (!result.optBoolean("success")) throw new IllegalStateException(result.toString());
+            return true;
+        } catch (Exception error) { ACTIVE.set(false); restoreDebugging(context); throw error; }
+    }
+
+    private static boolean installWithSession(Context context, File candidate) throws Exception {
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(context.getPackageName()); params.setSize(candidate.length());
@@ -309,6 +339,7 @@ final class SelfUpdateManager {
             Intent callback = new Intent(context, SelfUpdateInstallReceiver.class).putExtra("sessionId", id);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
             session.commit(PendingIntent.getBroadcast(context, id, callback, flags).getIntentSender());
+            return true;
         } catch (Exception error) { ACTIVE.set(false); installer.abandonSession(id); throw error; }
     }
 
