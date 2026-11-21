@@ -59,8 +59,9 @@ public class NotificationPolicyTest {
                 NotificationPolicy.RELAY_STATUS, "Connection", "relay_requests")
                 .setContentText("Connected").build();
         notifications.notify(8765, original);
-        service.recordExec("echo hello", 1L, "exit 0");
-        service.recordExec("echo again", 2L, "exit 0");
+        WorkspaceProcesses processes = new WorkspaceProcesses(service);
+        processes.recordExec("echo hello", 1L, "exit 0");
+        processes.recordExec("echo again", 2L, "exit 0");
         assertEquals("Connected", shadowOf(notifications).getNotification(8765)
                 .extras.getCharSequence(Notification.EXTRA_TEXT));
         assertTrue(service.getSharedPreferences(McpNodeService.PREFS, Context.MODE_PRIVATE)

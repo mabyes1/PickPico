@@ -8,9 +8,7 @@ import org.junit.rules.TemporaryFolder;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import java.io.*;
-import java.lang.reflect.Field;
 import java.nio.file.Files;
-import java.util.LinkedHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
@@ -33,11 +31,10 @@ public final class ProcessExecServiceTest {
     }
 
     private void runScenario(boolean background, boolean stopManually) throws Exception {
-        McpNodeService service = mock(McpNodeService.class, CALLS_REAL_METHODS);
+        android.content.Context appContext = mock(android.content.Context.class);
+        when(appContext.getCacheDir()).thenReturn(temporary.getRoot());
+        WorkspaceProcesses service = spy(new WorkspaceProcesses(appContext));
         doNothing().when(service).recordExec(anyString(), anyLong(), anyString());
-        doReturn(temporary.getRoot()).when(service).getCacheDir();
-        Field sessions = McpNodeService.class.getDeclaredField("processSessions");
-        sessions.setAccessible(true); sessions.set(service, new LinkedHashMap<>());
         CountDownLatch writing = new CountDownLatch(1), killed = new CountDownLatch(1);
         Process process = mock(Process.class);
         when(process.isAlive()).thenAnswer(i -> killed.getCount() > 0);
