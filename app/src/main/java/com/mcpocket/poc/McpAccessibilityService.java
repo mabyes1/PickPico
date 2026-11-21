@@ -612,7 +612,8 @@ public final class McpAccessibilityService extends AccessibilityService {
         if (power == null || !power.isInteractive()) return localBlocked("SCREEN_OFF", "");
         AccessibilityNodeInfo root = service.getRootInActiveWindow();
         String pkg = root == null ? "" : safe(root.getPackageName());
-        if (!args.getString("packageName").equals(pkg)) return localBlocked("APP_NOT_FOREGROUND", pkg);
+        boolean anyPackage = LocalUiOperation.ANY_PACKAGE.equals(args.getString("packageName")) && !execute;
+        if (!anyPackage && !args.getString("packageName").equals(pkg)) return localBlocked("APP_NOT_FOREGROUND", pkg);
         JSONObject result = new JSONObject().put("packageName", pkg);
         JSONArray evidence = new JSONArray();
         appendNode(root, "0", 0, 30, false, evidence, new Counter(4000));

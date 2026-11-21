@@ -14,6 +14,9 @@ final class LocalUiOperation {
         void checkCancelled();
     }
 
+    /** Only for the read-only probe after acting; actions always name their package. */
+    static final String ANY_PACKAGE = "*";
+
     static void validate(JSONObject args) throws JSONException {
         ToolSchemaValidator.validate(schema(), args, "arguments");
         if (!args.optString("packageName").matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+"))
@@ -92,6 +95,9 @@ final class LocalUiOperation {
             probe.put("action", "scroll");
         }
         if (expect != null) probe.put("selector", expect.getJSONObject("selector"));
+        // Looking is safe in any app: a tap often lands in another package (share sheet,
+        // browser, a vendor settings page). expect.packageName pins where it must land.
+        probe.put("packageName", expect != null && expect.has("packageName") ? expect.getString("packageName") : ANY_PACKAGE);
         do {
             driver.checkCancelled();
             JSONObject after = driver.step(probe, false);
@@ -151,7 +157,7 @@ final class LocalUiOperation {
                 .put("timeoutMs", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 15000).put("default", 5000))
                 .put("maxScrolls", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 10).put("default", 0))
                 .put("expect", new JSONObject().put("type", "object").put("properties", new JSONObject()
-                        .put("selector", selector).put("checked", new JSONObject().put("type", "boolean"))
+                        .put("selector", selector).put("packageName", string(255)).put("checked", new JSONObject().put("type", "boolean"))
                         .put("enabled", new JSONObject().put("type", "boolean")))
                         .put("required", new JSONArray().put("selector")).put("additionalProperties", false)))
                 .put("required", new JSONArray().put("packageName").put("action")).put("additionalProperties", false);

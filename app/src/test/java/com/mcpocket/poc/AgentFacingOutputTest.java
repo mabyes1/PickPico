@@ -68,6 +68,26 @@ public final class AgentFacingOutputTest {
         assertFalse("same target is not repeated", result.getJSONObject("after").has("target"));
     }
 
+    @Test public void verificationLooksAtWhicheverAppTheTapOpened() throws Exception {
+        java.util.List<String> probed = new java.util.ArrayList<>();
+        LocalUiOperation.Driver phone = new LocalUiOperation.Driver() {
+            public JSONObject step(JSONObject request, boolean execute) throws Exception {
+                if (!execute) probed.add(request.getString("packageName"));
+                return new JSONObject().put("status", execute ? "performed" : "observed").put("performed", execute);
+            }
+            public long now() { return 0; }
+            public void pause(long millis) { }
+            public void checkCancelled() { }
+        };
+        JSONObject click = new JSONObject().put("packageName", "com.android.settings").put("action", "click")
+                .put("selector", new JSONObject().put("text", "Battery"))
+                .put("expect", new JSONObject().put("selector", new JSONObject().put("text", "Details")));
+        assertTrue(LocalUiOperation.run(click, phone).getBoolean("verified"));
+        click.getJSONObject("expect").put("packageName", "com.samsung.android.lool");
+        LocalUiOperation.run(click, phone);
+        assertEquals(java.util.Arrays.asList(LocalUiOperation.ANY_PACKAGE, "com.samsung.android.lool"), probed);
+    }
+
     @Test public void notificationItemsDropEmptyAndRepeatedFields() throws Exception {
         JSONObject item = McpNotificationListenerService.listItem(new JSONObject()
                 .put("key", "k").put("appLabel", "LINE").put("packageName", "jp.naver.line.android")
