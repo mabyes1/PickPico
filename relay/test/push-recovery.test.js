@@ -56,7 +56,7 @@ test("push token registration only returns readiness, never exposes token in sta
   assert.equal(reply.type, "push_registered");
 });
 
-for (const name of ["server_info", "ui_type", "command_run"]) {
+for (const name of ["server_info", "ui_type", "ui_perform", "command_run"]) {
   test(`${name}: socket replacement keeps RPC identity and only retries reads`, async () => {
     const { relay, sockets } = setup();
     let sends = 0;

@@ -13,6 +13,32 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public final class SelfUpdateManagerTest {
+    @Test public void candidateMustMatchPackageFullCertificateAndVersion() throws Exception {
+        android.content.Context context = mock(android.content.Context.class);
+        android.content.pm.PackageManager packages = mock(android.content.pm.PackageManager.class);
+        android.content.pm.PackageInfo current = mock(android.content.pm.PackageInfo.class);
+        android.content.pm.PackageInfo candidate = mock(android.content.pm.PackageInfo.class);
+        current.packageName = candidate.packageName = "com.mcpocket.poc";
+        current.versionCode = 172; candidate.versionCode = 173;
+        when(current.getLongVersionCode()).thenAnswer(i -> (long) current.versionCode);
+        when(candidate.getLongVersionCode()).thenAnswer(i -> (long) candidate.versionCode);
+        android.content.pm.Signature signer = mock(android.content.pm.Signature.class);
+        when(signer.toCharsString()).thenReturn("complete-certificate-bytes");
+        current.signatures = candidate.signatures = new android.content.pm.Signature[]{signer};
+        when(context.getPackageName()).thenReturn("com.mcpocket.poc"); when(context.getPackageManager()).thenReturn(packages);
+        when(packages.getPackageInfo(eq("com.mcpocket.poc"), anyInt())).thenReturn(current);
+        when(packages.getPackageArchiveInfo(anyString(), anyInt())).thenReturn(candidate);
+        java.io.File apk = new java.io.File("candidate.apk");
+        assertTrue(SelfUpdateManager.verifyCandidate(context, apk, false).getBoolean("signingCertificateMatches"));
+        android.content.pm.Signature other = mock(android.content.pm.Signature.class);
+        when(other.toCharsString()).thenReturn("different-certificate-bytes"); candidate.signatures = new android.content.pm.Signature[]{other};
+        assertThrows(IllegalStateException.class, () -> SelfUpdateManager.verifyCandidate(context, apk, false));
+        candidate.signatures = current.signatures; candidate.packageName = "other.app";
+        assertThrows(IllegalStateException.class, () -> SelfUpdateManager.verifyCandidate(context, apk, false));
+        candidate.packageName = current.packageName; candidate.versionCode = current.versionCode;
+        assertThrows(IllegalStateException.class, () -> SelfUpdateManager.verifyCandidate(context, apk, false));
+        assertTrue(SelfUpdateManager.verifyCandidate(context, apk, true).getBoolean("signingCertificateMatches"));
+    }
     @Test public void completedAdbUpdateIsNotReportedAsInterruptedAfterRestart() throws Exception {
         android.content.Context context = mock(android.content.Context.class);
         android.content.pm.PackageManager packages = mock(android.content.pm.PackageManager.class);
@@ -59,6 +85,22 @@ public final class SelfUpdateManagerTest {
                 SelfUpdateManager.resolveManifestUrl(
                         null,
                         new JSONObject().put("manifestUrl", "https://updates.example.test/latest.json")));
+    }
+
+    @Test
+    public void publishedManifestMustPinApkSha256() throws Exception {
+        JSONObject manifest = new JSONObject().put("versionCode", 173).put("versionName", "0.17.47")
+                .put("apkUrl", "https://relay.example.test/v1/update/files/releases/a.apk");
+        assertThrows(CommandRuntime.CommandInputException.class, () -> SelfUpdateManager.validateManifest(manifest));
+        SelfUpdateManager.validateManifest(manifest.put("sha256", "ab".repeat(32)));
+    }
+
+    @Test
+    public void directUpdateRejectsMalformedOptionalSha256BeforeDownloading() throws Exception {
+        android.content.Context context = mock(android.content.Context.class);
+        assertThrows(CommandRuntime.CommandInputException.class, () -> SelfUpdateManager.start(context,
+                new JSONObject().put("url", "https://example.test/a.apk").put("sha256", "not-a-hash"), 1));
+        verifyNoInteractions(context);
     }
 
     @Test(expected = CommandRuntime.CommandInputException.class)

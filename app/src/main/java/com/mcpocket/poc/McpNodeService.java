@@ -1975,6 +1975,13 @@ public final class McpNodeService extends Service implements McpToolActions {
     }
 
     @Override
+    public JSONObject uiPerform(JSONObject arguments, long callCount) throws JSONException {
+        JSONObject result = McpAccessibilityService.perform(arguments, callCount);
+        recordCapabilityAction("ui.perform", result, callCount);
+        return result;
+    }
+
+    @Override
     public JSONObject uiType(JSONObject arguments, long callCount) throws JSONException {
         JSONObject result = McpAccessibilityService.type(arguments, callCount);
         recordCapabilityAction("ui.type", result, callCount);
@@ -2116,7 +2123,7 @@ public final class McpNodeService extends Service implements McpToolActions {
             } else if ("app.update".equals(commandId)) {
                 summary.put("url", arguments.optString("url", ""));
                 String sha = arguments.optString("sha256", "");
-                summary.put("sha256", sha.length() > 16 ? sha.substring(0, 16) + "…" : sha);
+                if (!sha.isEmpty()) summary.put("sha256", sha.length() > 16 ? sha.substring(0, 16) + "…" : sha);
             } else {
                 Iterator<String> keys = arguments.keys();
                 while (keys.hasNext() && summary.length() < 8) {

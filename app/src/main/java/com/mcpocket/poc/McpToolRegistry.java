@@ -259,7 +259,7 @@ final class McpToolRegistry {
 
         register(
                 "app_update",
-                "Download a signed PickPico APK, verify its SHA-256/package/signing certificate/version, then invoke Android's package installer.",
+                "Download a signed PickPico APK, check optional SHA-256, package, full signing certificate and version, then invoke Android's package installer.",
                 CommandRuntime.appUpdateSchema(),
                 (arguments, callCount) -> runtime.execute("app.update", arguments, callCount));
 
@@ -271,7 +271,7 @@ final class McpToolRegistry {
 
         register(
                 "app_update_latest",
-                "Update PickPico to the latest published signed APK without requiring the Agent to supply an APK URL or SHA-256.",
+                "Update PickPico to the latest published signed APK from its update channel.",
                 CommandRuntime.appUpdateChannelSchema(),
                 (arguments, callCount) -> runtime.execute("app.update_latest", arguments, callCount));
 

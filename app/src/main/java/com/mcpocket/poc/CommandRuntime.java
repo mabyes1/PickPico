@@ -535,6 +535,12 @@ final class CommandRuntime {
                 (arguments, callCount) -> actions.uiInspect(arguments, callCount));
 
         register(
+                "ui.perform",
+                "On phone: wait for a unique target in packageName, optionally scroll to find it, act once, and return fresh UI evidence. expect verifies a postcondition; no observationId needed.",
+                "ui", "ui_action", true, LocalUiOperation.schema(),
+                (arguments, callCount) -> actions.uiPerform(arguments, callCount));
+
+        register(
                 "ui.action",
                 "Act on a unique UI selector, click/long_click a screenshot pixel point, or perform global back/home/recents. Point actions require a fresh screen.capture observationId.",
                 "ui",
@@ -1320,6 +1326,8 @@ final class CommandRuntime {
                 return "accessibility semantic ui tree inspect understand app screen controls text 介面 結構 元件 讀畫面";
             case "ui.action":
                 return "click tap press back home recents control interact app ui 點 點擊 按 操作 返回 首頁";
+            case "ui.perform":
+                return "wait find click tap type scroll verify dynamic on device 等待 尋找 按鈕 操作 動態 捲動 確認";
             case "ui.type":
                 return "type text enter input edit field keyboard form ui 輸入 打字 文字 表單";
             case "ui.scroll":
@@ -1469,6 +1477,10 @@ final class CommandRuntime {
     }
 
     private static void validateBeforeApproval(String id, JSONObject args) {
+        if (id.equals("ui.perform")) {
+            try { LocalUiOperation.validate(args); }
+            catch (JSONException error) { throw new CommandInputException(error.getMessage()); }
+        }
         if (id.equals("picoadb.shell") || id.equals("picoadb.exec"))
             PicoAdbCommand.validate(args, id.equals("picoadb.shell"));
         if (id.equals("notification.dismiss")) validateNotificationDismiss(args);
@@ -2423,12 +2435,12 @@ final class CommandRuntime {
                                 .put("type", "string")
                                 .put("minLength", 64)
                                 .put("maxLength", 64)
-                                .put("description", "Required SHA-256 of the exact APK bytes."))
+                                .put("description", "Optional SHA-256 of the exact APK bytes; the signing certificate is always checked."))
                         .put("allowSameVersion", new JSONObject()
                                 .put("type", "boolean")
                                 .put("default", false)
                                 .put("description", "Development-only override for reinstalling the same version.")))
-                .put("required", new JSONArray().put("url").put("sha256"))
+                .put("required", new JSONArray().put("url"))
                 .put("additionalProperties", false);
     }
 

@@ -4,6 +4,21 @@ import org.json.JSONObject;
 import org.json.JSONArray;
 import static org.junit.Assert.*;
 public final class UiObservationStoreTest {
+    @Test public void scrollContainerSurvivesChangingCountersAndChildren() throws Exception {
+        UiObservationStore store = new UiObservationStore();
+        JSONObject before = screen("container", "orb", false), after = screen("container", "orb", false);
+        for (JSONObject snapshot : new JSONObject[]{before, after}) {
+            snapshot.getJSONArray("nodes").getJSONObject(0).put("scrollable", true).put("enabled", true);
+            snapshot.getJSONArray("nodes").put(new JSONObject().put("path", "w1/0/0").put("text", "待送 1900"));
+        }
+        after.getJSONArray("nodes").getJSONObject(2).put("text", "待送 1899");
+        after.getJSONArray("nodes").put(new JSONObject().put("path", "w1/0/1").put("text", "new sample"));
+        JSONObject selector = new JSONObject().put("path", "w1/0");
+        store.consume(store.record(before, 0), after, selector, 5000, true);
+        after.getJSONArray("nodes").getJSONObject(0).put("enabled", false);
+        assertThrows(CommandRuntime.CommandInputException.class,
+                () -> store.consume(store.record(before, 0), after, selector, 5000, true));
+    }
     @Test public void observationIsSingleUseAndRejectsChangedExpiredOrUnknownScreens() throws Exception {
         UiObservationStore store=new UiObservationStore();
         JSONObject screen = screen("Launcher", "ready", false);

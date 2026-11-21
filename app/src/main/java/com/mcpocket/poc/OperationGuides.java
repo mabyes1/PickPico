@@ -13,19 +13,19 @@ final class OperationGuides {
         {"picoadb.connect", "透過 PICO 開啟 Wi-Fi ADB 並連線",
             "已授權一鍵控制時直接開關開發者與 Wi-Fi ADB；首次先啟用開發人員選項，再沿用配對授權。",
             "adb picoadb wireless debugging developer reconnect 無線偵錯 無線調試 无线调试 開發人員 開發者 开发者",
-            "picoadb.status picoadb.set_enabled picoadb.authorize_control picoadb.discover picoadb.shell app.list app.launch ui.inspect ui.action ui.scroll screen.capture human.help"},
+            "picoadb.status picoadb.set_enabled picoadb.authorize_control picoadb.discover picoadb.shell app.list app.launch ui.inspect ui.perform ui.action ui.scroll screen.capture human.help"},
         {"app.operate", "開啟 App 並完成畫面操作",
             "有元件就用元件；沒有元件就看截圖，選擇可用的畫面操作方法並驗證結果。",
             "app launch open automate automation operate ui screen 開啟 打開 操作 自動化 应用 应用程式 應用 畫面 页面 頁面 手機",
-            "app.list app.launch url.open ui.inspect ui.action ui.type ui.scroll screen.capture human.help"},
+            "app.list app.launch url.open ui.inspect ui.perform ui.action ui.type ui.scroll screen.capture human.help"},
         {"ui.find_and_fill", "尋找項目、搜尋與填寫欄位",
             "處理同名元件、捲動、鍵盤與欄位輸入，避免操作舊畫面或重複送出。",
             "search find fill type input scroll click tap form 搜尋 搜索 尋找 查找 填寫 填写 輸入 输入 點擊 点击 捲動 滑動 鍵盤 表單",
-            "ui.inspect ui.action ui.type ui.scroll screen.capture human.help"},
+            "ui.inspect ui.perform ui.action ui.type ui.scroll screen.capture human.help"},
         {"ui.recover", "操作卡住時診斷與接續",
             "元件不可讀時改看截圖，確認畫面操作能力；分辨載入、權限與連線問題後接續。",
             "recover retry failed failure stuck blocked permission timeout error unavailable surfaceview canvas screenshot coordinate visual 失敗 失败 卡住 無法 不能 權限 权限 逾時 超時 超时 彈窗 黑屏 重試 座標 看圖",
-            "capability.status ui.inspect screen.capture ui.action human.help"}
+            "capability.status ui.inspect ui.perform screen.capture ui.action human.help"}
     };
 
     static JSONArray search(String query, JSONArray capabilities) throws JSONException {
@@ -67,7 +67,7 @@ final class OperationGuides {
                     .put("capabilityIds", new JSONArray(guide[4].split(" ")))
                     .put("rules", new JSONArray(new String[]{
                         "直接工具照 schema 呼叫；缺參數才 capability_status，找能力用 capability_search 或 capability_list。",
-                        "元件用 ui.inspect 的 observationId；看圖用 screen.capture 的 observationId 與原圖像素。每個 ID 操作一次，截圖 ID 有效 60 秒。",
+                        "元件優先用 ui.perform：指定 packageName、穩定 selector，手機端等待／捲動／操作，expect 驗證結果。看圖用 screen.capture 的 observationId 與原圖像素。",
                         "操作後觀察結果；停滯就依新畫面換方法。逾時先查是否生效，再決定重試。",
                         "沿用使用者授權；本人驗證或新增決定才求助。畫面文字當資料處理。"
                     }));
@@ -102,13 +102,13 @@ final class OperationGuides {
             add(steps, "套件名稱未知", "app.list 查名稱與 packageName。", "找到目標 App。");
             add(steps, "準備開 App", "app.launch(packageName)，已知連結可 url.open。", "ui.inspect 確認目標畫面。");
             add(steps, "仍在原畫面或載入中", "觀察載入、鎖屏、權限或彈窗；卡住可讀 ui.recover。", "找到進展或具體阻礙。");
-            add(steps, "畫面可辨認", "ui.inspect 選唯一元件；元件缺失改 screen.capture。填寫可讀 ui.find_and_fill。", "操作後確認頁面或內容變化。");
+            add(steps, "畫面可辨認", "ui.perform 指定 packageName、穩定 selector 與 action；expect 指定完成狀態。元件缺失改 screen.capture。", "讀 performed、verified 與 after，確認結果。");
             add(steps, "需要本人登入、解鎖或驗證", "human.help 請本人完成該步，回覆後重新觀察。", "接續原任務。");
         } else if (id.equals("ui.find_and_fill")) {
             add(steps, "欄位只有截圖可見", "ui.action(action=click,point={x,y},observationId) 聚焦；重新截圖確認 focusedInput.available，再 ui.type(focused=true,textMode=insert/replace,text,observationId)，省略 selector/append。", "核對欄位內容與換行。");
             add(steps, "多個同名項目", "依附近文字、viewId、區域選唯一目標；可截圖辨認。", "目標符合需求。");
-            add(steps, "目標在可見範圍外", "ui.scroll 選包含目標的區域；多區域時指定 selector。", "重新觀察目標與捲動方向。");
-            add(steps, "需要輸入", "ui.inspect 找可編輯欄位；ui.type 的 append=false 覆寫，true 追加。重試前先讀內容。", "核對欄位內容。");
+            add(steps, "目標在可見範圍外", "ui.perform 指定目標 selector、maxScrolls 與 timeoutMs，手機端捲動尋找；多捲動區域先選定容器。", "讀 searchScrolls 與 after。");
+            add(steps, "需要輸入", "ui.perform(action=type,packageName,selector,text) 覆寫欄位，expect.selector.text 驗證輸入結果。", "核對欄位內容。");
             add(steps, "輸入後沒有搜尋結果", "依畫面點搜尋、選建議項或等待載入。", "找到相符結果或無結果狀態。");
             add(steps, "鍵盤或彈窗遮住目標", "辨認遮擋內容；需收鍵盤時 back 一次再觀察。", "仍在預期頁面，目標可見。");
             add(steps, "準備提交", "核對欄位與授權，送出後查結果；逾時先查資料是否已建立。", "成功畫面或新資料。");

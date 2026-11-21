@@ -278,6 +278,10 @@ interface McpToolActions {
                 .put("toolCallCount", callCount);
     }
 
+    default JSONObject uiPerform(JSONObject arguments, long callCount) throws JSONException {
+        return new JSONObject().put("supported", false).put("capability", "ui.perform").put("toolCallCount", callCount);
+    }
+
     default JSONObject uiType(JSONObject arguments, long callCount) throws JSONException {
         return new JSONObject()
                 .put("supported", false)

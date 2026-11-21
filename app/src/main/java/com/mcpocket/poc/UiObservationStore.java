@@ -19,12 +19,15 @@ final class UiObservationStore {
         return id;
     }
     synchronized void consume(String id, JSONObject snapshot, JSONObject selector, long now) throws JSONException {
+        consume(id, snapshot, selector, now, false);
+    }
+    synchronized void consume(String id, JSONObject snapshot, JSONObject selector, long now, boolean scrolling) throws JSONException {
         Observation observation = observations.remove(id);
         if (observation == null || now < observation.at || now - observation.at > MAX_AGE_MS
-                || !guard(observation.snapshot, selector).equals(guard(snapshot, selector)))
+                || !guard(observation.snapshot, selector, scrolling).equals(guard(snapshot, selector, scrolling)))
             throw new CommandRuntime.CommandInputException("STALE_OBSERVATION: call ui_inspect and choose a current target; no action was performed");
     }
-    private static String guard(JSONObject snapshot, JSONObject selector) throws JSONException {
+    private static String guard(JSONObject snapshot, JSONObject selector, boolean scrolling) throws JSONException {
         JSONObject guarded = guardSnapshot(snapshot);
         if (selector == null) return new JSONObject(guarded.toString()).put("nodes", new JSONArray()).toString();
         JSONArray nodes = guarded.getJSONArray("nodes"), matches = new JSONArray();
@@ -41,7 +44,14 @@ final class UiObservationStore {
             throw new CommandRuntime.CommandInputException("STALE_OBSERVATION: target missing or ambiguous; inspect again");
         String path = matches.getJSONObject(instance).getString("path");
         JSONArray target = new JSONArray();
+        if (scrolling) {
+            JSONObject node = matches.getJSONObject(instance), identity = new JSONObject();
+            for (String key : new String[]{"path", "packageName", "className", "viewId", "enabled", "visible", "scrollable"})
+                if (node.has(key)) identity.put(key, node.get(key));
+            target.put(identity);
+        }
         for (int i = 0; i < nodes.length(); i++) {
+            if (scrolling) break;
             JSONObject node = nodes.getJSONObject(i);
             String candidate = node.getString("path");
             if (candidate.equals(path) || candidate.startsWith(path + "/") || path.startsWith(candidate + "/")) {
@@ -96,6 +106,7 @@ final class UiObservationStore {
         if (!node.optBoolean("enabled", true)) result.put("enabled", false);
         if (!node.optBoolean("visible", true)) result.put("visible", false);
         if (node.optBoolean("focused")) result.put("focused", true);
+        if (node.optBoolean("checkable")) result.put("checkable", true).put("checked", node.optBoolean("checked"));
         return result;
     }
     static boolean meaningful(JSONObject node) {

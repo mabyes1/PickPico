@@ -1,11 +1,17 @@
 package com.mcpocket.poc;
 
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import java.io.InputStream;
 
 import android.app.Application;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.view.View;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -48,6 +54,45 @@ public class LanternOrbRenderTest {
         try (FileOutputStream stream = new FileOutputStream(out)) {
             sheet.compress(Bitmap.CompressFormat.PNG, 100, stream);
         }
+        Bitmap hero = render(app, theme, PicoOrbState.READY, 600);
+        try (FileOutputStream stream = new FileOutputStream("build/lantern-preview/ready.png")) {
+            hero.compress(Bitmap.CompressFormat.PNG, 100, stream);
+        }
+        // Optional local baseline, captured before editing the production renderer.
+        File baseline = new File("build/lantern-redesign/before.png");
+        if (baseline.isFile()) {
+            Bitmap before = BitmapFactory.decodeFile(baseline.getPath());
+            Bitmap comparison = Bitmap.createBitmap(1200, 660, Bitmap.Config.ARGB_8888);
+            Canvas compare = new Canvas(comparison);
+            compare.drawColor(Color.rgb(44, 40, 48));
+            Paint label = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            label.setColor(PickPicoTheme.MUTED);
+            label.setTextSize(22f);
+            compare.drawText("BEFORE", 48f, 48f, label);
+            compare.drawText("AFTER / GENERATED PNG", 648f, 48f, label);
+            compare.drawBitmap(before, new Rect(0, 0, cell, cell), new Rect(0, 60, 600, 660), label);
+            compare.drawBitmap(hero, 600f, 60f, null);
+            try (FileOutputStream stream = new FileOutputStream("build/lantern-preview/comparison.png")) {
+                comparison.compress(Bitmap.CompressFormat.PNG, 100, stream);
+            }
+        }
+    }
+
+    @Test public void generatedArtworkHasRealTransparencyAndCompleteBody() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        try (InputStream input = app.getAssets().open("lantern/lantern-ready.png")) {
+            Bitmap artwork = BitmapFactory.decodeStream(input);
+            assertNotNull(artwork);
+            assertTrue(artwork.hasAlpha());
+            int w = artwork.getWidth(), h = artwork.getHeight();
+            assertTrue(w >= 600 && h >= 600);
+            for (int x : new int[]{0, w - 1}) {
+                for (int y : new int[]{0, h - 1}) {
+                    assertEquals("The PNG must not paint an opaque background", 0, Color.alpha(artwork.getPixel(x, y)));
+                }
+            }
+            assertTrue("The lantern body must be present", Color.alpha(artwork.getPixel(w / 2, h / 2)) > 240);
+        }
     }
 
     private static Bitmap render(Application app, PickPicoTheme.State theme, String mode, int size) {
@@ -58,7 +103,7 @@ public class LanternOrbRenderTest {
         orb.layout(0, 0, size, size);
         Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
-        canvas.drawColor(Color.rgb(44, 40, 48));
+        // Leave the backing transparent so the body assertion cannot pass on background pixels.
         orb.draw(canvas);
         return bitmap;
     }

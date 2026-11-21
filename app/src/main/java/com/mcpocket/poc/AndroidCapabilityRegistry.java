@@ -147,6 +147,7 @@ final class AndroidCapabilityRegistry {
                     "Android Notification Listener access is not enabled");
         }
         if ("ui.inspect".equals(commandId)
+                || "ui.perform".equals(commandId)
                 || "ui.action".equals(commandId)
                 || "ui.type".equals(commandId)
                 || "ui.scroll".equals(commandId)) {
@@ -212,6 +213,7 @@ final class AndroidCapabilityRegistry {
                 || "notification.invoke_action".equals(commandId)
                 || "notification.reply".equals(commandId)
                 || "ui.inspect".equals(commandId)
+                || "ui.perform".equals(commandId)
                 || "ui.action".equals(commandId)
                 || "ui.type".equals(commandId)
                 || "ui.scroll".equals(commandId)

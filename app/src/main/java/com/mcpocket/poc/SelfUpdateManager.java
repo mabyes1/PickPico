@@ -83,14 +83,16 @@ final class SelfUpdateManager {
 
     static JSONObject start(Context context, JSONObject arguments, long callCount) {
         String url = arguments.optString("url", "").trim();
+        // Optional for direct installs: the full signing certificate already proves origin.
+        // The update channel always supplies it, so a published APK is pinned byte-for-byte.
         String expectedSha256 = arguments.optString("sha256", "").trim().toLowerCase(Locale.ROOT);
         boolean allowSameVersion = arguments.optBoolean("allowSameVersion", false);
 
         if (!isAllowedUrl(url)) {
             throw new CommandRuntime.CommandInputException("app.update url must use http:// or https://");
         }
-        if (!expectedSha256.matches("[0-9a-f]{64}")) {
-            throw new CommandRuntime.CommandInputException("app.update sha256 must be exactly 64 hexadecimal characters");
+        if (!expectedSha256.isEmpty() && !expectedSha256.matches("[0-9a-f]{64}")) {
+            throw new CommandRuntime.CommandInputException("app.update sha256 must be exactly 64 hexadecimal characters when supplied");
         }
         status(context, callCount);
         if (!ACTIVE.compareAndSet(false, true)) {
@@ -109,7 +111,7 @@ final class SelfUpdateManager {
         SelfUpdateState.put(state, "started", true);
         SelfUpdateState.put(state, "alreadyRunning", false);
         SelfUpdateState.put(state, "url", url);
-        SelfUpdateState.put(state, "expectedSha256", expectedSha256);
+        if (!expectedSha256.isEmpty()) SelfUpdateState.put(state, "expectedSha256", expectedSha256);
         SelfUpdateState.put(state, "bytesDownloaded", 0L);
         SelfUpdateState.put(state, "startedAt", Instant.now().toString());
         copyIfPresent(arguments, state, "channel");
@@ -242,7 +244,7 @@ final class SelfUpdateManager {
         try {
             File candidate = SelfUpdateState.candidateFile(context);
             String actualSha256 = download(context, url, candidate);
-            if (!actualSha256.equals(expectedSha256)) {
+            if (!expectedSha256.isEmpty() && !actualSha256.equals(expectedSha256)) {
                 throw new IllegalStateException(
                         "APK SHA-256 mismatch: expected " + expectedSha256 + " but got " + actualSha256);
             }
@@ -252,6 +254,7 @@ final class SelfUpdateManager {
             SelfUpdateState.put(verified, "running", true);
             SelfUpdateState.put(verified, "url", url);
             SelfUpdateState.put(verified, "sha256", actualSha256);
+            SelfUpdateState.put(verified, "sha256Verified", !expectedSha256.isEmpty());
             SelfUpdateState.put(verified, "bytesDownloaded", candidate.length());
             SelfUpdateState.put(verified, "updatedAt", Instant.now().toString());
             SelfUpdateState.write(context, verified);
@@ -371,6 +374,7 @@ final class SelfUpdateManager {
             connection.disconnect();
         }
 
+        if (declaredLength >= 0 && total != declaredLength) throw new IllegalStateException("Update download incomplete");
         return toHex(digest.digest());
     }
 
@@ -434,7 +438,7 @@ final class SelfUpdateManager {
         }
     }
 
-    private static void validateManifest(JSONObject manifest) {
+    static void validateManifest(JSONObject manifest) {
         long versionCode = manifest.optLong("versionCode", -1L);
         String versionName = manifest.optString("versionName", "").trim();
         String apkUrl = manifest.optString("apkUrl", "").trim();
@@ -448,12 +452,13 @@ final class SelfUpdateManager {
         if (!isAllowedUrl(apkUrl)) {
             throw new CommandRuntime.CommandInputException("Update manifest apkUrl must use http:// or https://");
         }
+        // Published by scripts/publish-update.ps1; 0.17.46 and older clients also require it.
         if (!sha256.matches("[0-9a-f]{64}")) {
             throw new CommandRuntime.CommandInputException("Update manifest sha256 must be exactly 64 hexadecimal characters");
         }
     }
 
-    private static JSONObject verifyCandidate(
+    static JSONObject verifyCandidate(
             Context context,
             File candidate,
             boolean allowSameVersion) throws Exception {
@@ -484,8 +489,8 @@ final class SelfUpdateManager {
                             + " is not newer than installed versionCode " + currentVersionCode);
         }
 
-        Set<String> currentCertificates = signingCertificateDigests(currentInfo);
-        Set<String> candidateCertificates = signingCertificateDigests(candidateInfo);
+        Set<String> currentCertificates = signingCertificates(currentInfo);
+        Set<String> candidateCertificates = signingCertificates(candidateInfo);
         if (currentCertificates.isEmpty() || !currentCertificates.equals(candidateCertificates)) {
             throw new IllegalStateException("APK signing certificate does not match installed PickPico");
         }
@@ -496,7 +501,7 @@ final class SelfUpdateManager {
         SelfUpdateState.put(verified, "currentVersionCode", currentVersionCode);
         SelfUpdateState.put(verified, "candidateVersionName", candidateInfo.versionName);
         SelfUpdateState.put(verified, "candidateVersionCode", candidateVersionCode);
-        SelfUpdateState.put(verified, "signingCertificateSha256", candidateCertificates.iterator().next());
+        SelfUpdateState.put(verified, "signingCertificateMatches", true);
         return verified;
     }
 
@@ -534,7 +539,7 @@ final class SelfUpdateManager {
         return info.versionCode;
     }
 
-    private static Set<String> signingCertificateDigests(PackageInfo info) throws Exception {
+    private static Set<String> signingCertificates(PackageInfo info) {
         Set<String> digests = new HashSet<>();
         Signature[] signatures;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.signingInfo != null) {
@@ -548,8 +553,7 @@ final class SelfUpdateManager {
             return digests;
         }
         for (Signature signature : signatures) {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            digests.add(toHex(digest.digest(signature.toByteArray())));
+            digests.add(signature.toCharsString());
         }
         return digests;
     }

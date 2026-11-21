@@ -2,6 +2,8 @@ package com.mcpocket.poc;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -18,7 +20,7 @@ import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
 import android.view.View;
 
-/** Procedural light, no bitmap assets. Animation stops whenever the page is hidden. */
+/** Shared orb renderer. Animation stops whenever the page is hidden. */
 final class PulseOrbView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path wave = new Path();
@@ -27,6 +29,8 @@ final class PulseOrbView extends View {
     private RuntimeShader fluid;
     private RuntimeShader flame;
     private RuntimeShader mist;
+    private static Bitmap lanternArtwork;
+    private static boolean lanternArtworkAttempted;
     private boolean mistLoadAttempted;
     private boolean flameLoadAttempted;
     private long lastFrame;
@@ -212,7 +216,7 @@ final class PulseOrbView extends View {
 
     /** layer 0 is drawn behind the lantern, layer 1 is a thin veil across its base. */
     private void drawLanternMist(Canvas canvas, float t, int warm, float layer, boolean running) {
-        float energy = running ? 1.25f : 1f;
+        float energy = running ? .72f : .55f;
         RuntimeShader shader = canvas.isHardwareAccelerated() ? lanternMist() : null;
         if (shader != null) {
             shader.setFloatUniform("resolution", (float) getWidth(), (float) getHeight());
@@ -259,9 +263,8 @@ final class PulseOrbView extends View {
         return Math.min(getWidth(), getHeight()) / 2f - getResources().getDisplayMetrics().density * 2f;
     }
 
-    // Lantern: a paper lantern lit from inside, with a small printed face that reacts to the
-    // agent state. Pure Canvas, so it runs on every SDK. It keeps its own warm palette and
-    // only leans toward the semantic colour when something needs attention.
+    // PNG artwork carries the approved character and paper material; Canvas supplies motion,
+    // mist and semantic light. Keep the original expressive Canvas lantern as a load fallback.
     private static final int LANTERN_CORE = Color.rgb(255, 238, 196);
     private static final int LANTERN_AMBER = Color.rgb(255, 178, 88);
     private static final int LANTERN_ORANGE = Color.rgb(240, 112, 54);
@@ -273,7 +276,60 @@ final class PulseOrbView extends View {
     private static final int LANTERN_INK = Color.rgb(74, 35, 24);
     private static final int LANTERN_BLUSH = Color.rgb(255, 130, 112);
 
+    private Bitmap lanternArtwork() {
+        // One shared decode for the home hero, top-bar logo and floating overlay.
+        synchronized (PulseOrbView.class) {
+            if (!lanternArtworkAttempted) {
+                lanternArtworkAttempted = true;
+                try (InputStream input = getContext().getAssets().open("lantern/lantern-ready.png")) {
+                    BitmapFactory.Options options = new BitmapFactory.Options();
+                    options.inScaled = false;
+                    lanternArtwork = BitmapFactory.decodeStream(input, null, options);
+                } catch (Exception error) {
+                    android.util.Log.e("PickPicoOrb", "Lantern artwork unavailable; using Canvas lantern", error);
+                }
+            }
+            return lanternArtwork;
+        }
+    }
+
     private void drawLantern(Canvas canvas, float t, int accent) {
+        Bitmap artwork = lanternArtwork();
+        if (artwork == null) {
+            drawLanternFallback(canvas, t, accent);
+            return;
+        }
+        boolean running = mode.equals(PicoOrbState.RUNNING);
+        boolean ready = mode.equals(PicoOrbState.READY) || mode.equals("idle");
+        int light = ready ? LANTERN_AMBER : accent;
+        float size = Math.min(getWidth(), getHeight());
+        float cx = getWidth() * .5f, cy = getHeight() * .5f;
+        float breath = (float) Math.sin(t * (running ? 1.8f : .85f));
+        drawLanternMist(canvas, t, LANTERN_AMBER, 0f, running);
+        paint.setShader(null);
+        paint.setAlpha(255);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setShader(new RadialGradient(cx, cy, size * .46f,
+                new int[]{alpha(light, ready ? 38 : 64), alpha(light, 12), Color.TRANSPARENT},
+                new float[]{0f, .62f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawCircle(cx, cy, size * .46f, paint);
+        paint.setShader(null);
+
+        int suspended = canvas.save();
+        float bob = (float) Math.sin(t * .7f) * size * .006f;
+        canvas.translate(0f, bob);
+        canvas.rotate((float) Math.sin(t * .65f) * (running ? 1.35f : .65f), cx, cy - size * .36f);
+        float side = size * .96f * (1f + .006f * breath);
+        float height = side * artwork.getHeight() / artwork.getWidth();
+        arc.set(cx - side * .5f, cy - height * .5f, cx + side * .5f, cy + height * .5f);
+        paint.setFilterBitmap(true);
+        canvas.drawBitmap(artwork, null, arc, paint);
+        paint.setFilterBitmap(false);
+        canvas.restoreToCount(suspended);
+        drawLanternMist(canvas, t, LANTERN_AMBER, 1f, running);
+    }
+
+    private void drawLanternFallback(Canvas canvas, float t, int accent) {
         float density = getResources().getDisplayMetrics().density;
         float cx = getWidth() / 2f, cy = getHeight() / 2f;
         boolean running = mode.equals(PicoOrbState.RUNNING);

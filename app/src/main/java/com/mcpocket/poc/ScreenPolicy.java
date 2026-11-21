@@ -32,6 +32,7 @@ final class ScreenPolicy {
         if (commandId == null) return Tier.BACKGROUND;
         switch (commandId) {
             case "ui.inspect":
+            case "ui.perform":
             case "ui.action":
             case "ui.type":
             case "ui.scroll":

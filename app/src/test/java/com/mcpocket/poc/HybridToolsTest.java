@@ -18,9 +18,22 @@ public final class HybridToolsTest {
     private JSONObject call(String name, JSONObject args) throws Exception {
         return tools.call(new JSONObject().put("name", name).put("arguments", args), false, "thin-v1", 1);
     }
+    @Test public void phoneSideUiDirectAndGatewayNeedNoOldObservation() throws Exception {
+        when(actions.uiPerform(any(), anyLong())).thenReturn(new JSONObject().put("performed", true).put("verified", true));
+        JSONObject request = new JSONObject().put("packageName", "test.app").put("action", "click")
+                .put("selector", new JSONObject().put("text", "Save"));
+        JSONObject direct = new JSONObject(request.toString()).put("agent", "Test 1");
+        assertFalse(call("ui_perform", direct).getBoolean("isError"));
+        assertFalse(call("command_run", new JSONObject().put("agent", "Test 1").put("commandId", "ui.perform")
+                .put("arguments", request)).getBoolean("isError"));
+        verify(actions, times(2)).uiPerform(any(), anyLong());
+        assertTrue(call("ui_perform", new JSONObject().put("agent", "Test 1").put("packageName", "test.app")
+                .put("action", "click").put("selector", new JSONObject().put("path", "0/1"))).getBoolean("isError"));
+        verify(actions, times(2)).uiPerform(any(), anyLong());
+    }
     @Test public void completeCatalogAndDirectSchemasStayAligned() throws Exception {
         JSONArray listed = tools.list(false, "thin-v1").getJSONArray("tools");
-        assertEquals(38, listed.length());
+        assertEquals(39, listed.length());
         assertTrue(runtime.commandIds().length() >= 64);
         for (String id : CapabilityIndex.DIRECT) {
             JSONObject found = null;

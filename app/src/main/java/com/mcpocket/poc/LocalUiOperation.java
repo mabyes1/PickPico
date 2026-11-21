@@ -1,0 +1,140 @@
+package com.mcpocket.poc;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Bounded phone-side wait/resolve/act/verify. Never retries a dispatched action. */
+final class LocalUiOperation {
+    interface Driver {
+        // Each call checks readiness and resolves a unique live node before acting.
+        JSONObject step(JSONObject request, boolean execute) throws Exception;
+        long now();
+        void pause(long millis) throws Exception;
+        void checkCancelled();
+    }
+
+    static void validate(JSONObject args) throws JSONException {
+        ToolSchemaValidator.validate(schema(), args, "arguments");
+        if (!args.optString("packageName").matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+"))
+            fail("packageName must identify the target Android app");
+        String action = args.optString("action");
+        if (!java.util.Arrays.asList("click", "long_click", "type", "scroll", "wait").contains(action))
+            fail("unsupported action");
+        selector(args.optJSONObject("selector"), "scroll".equals(action));
+        if ("type".equals(action) && !args.has("text")) fail("type requires text");
+        if (!"type".equals(action) && args.has("text")) fail("text is only for type");
+        if (args.optInt("maxScrolls", 0) > 0 && "scroll".equals(action)) fail("scroll cannot also search by scrolling");
+        if (args.has("scrollSelector")) {
+            if (args.optInt("maxScrolls", 0) == 0) fail("scrollSelector requires maxScrolls");
+            selector(args.getJSONObject("scrollSelector"), false);
+        }
+        if (args.has("expect")) {
+            JSONObject expect = args.getJSONObject("expect");
+            selector(expect.optJSONObject("selector"), false);
+        }
+    }
+
+    private static void selector(JSONObject selector, boolean container) {
+        if (selector == null) { if (container) return; fail("selector is required"); }
+        if (selector.has("path") || selector.has("instance")) fail("use stable text/viewId/contentDescription, not path/instance");
+        if (selector.optString("text").isEmpty() && selector.optString("viewId").isEmpty()
+                && selector.optString("contentDescription").isEmpty()) fail("selector needs text, viewId or contentDescription");
+    }
+
+    static JSONObject run(JSONObject args, Driver driver) throws Exception {
+        validate(args);
+        long started = driver.now(), deadline = started + args.optInt("timeoutMs", 5000);
+        int scrolls = 0, maxScrolls = args.optInt("maxScrolls", 0);
+        boolean searchedToEnd = false;
+        JSONObject step = new JSONObject();
+        boolean first = true;
+        while (true) {
+            driver.checkCancelled();
+            if (!first && driver.now() >= deadline) return finish(timeout(step, false), started, scrolls, driver);
+            first = false;
+            step = driver.step(args, !"wait".equals(args.getString("action")));
+            String state = step.optString("status");
+            if ("blocked".equals(state) || "ambiguous".equals(state) || "failed".equals(state)
+                    || "unknown".equals(state)) return finish(step, started, scrolls, driver);
+            if ("performed".equals(state) || "observed".equals(state)) break;
+            if (driver.now() >= deadline) return finish(timeout(step, false), started, scrolls, driver);
+            if ("not_found".equals(state) && scrolls < maxScrolls && !searchedToEnd) {
+                JSONObject scroll = new JSONObject(args.toString()).put("action", "scroll");
+                scroll.remove("selector"); scroll.remove("text"); scroll.remove("expect");
+                if (args.has("scrollSelector")) scroll.put("selector", args.getJSONObject("scrollSelector"));
+                driver.checkCancelled();
+                JSONObject moved = driver.step(scroll, true);
+                scrolls++;
+                if ("blocked".equals(moved.optString("status")) || "ambiguous".equals(moved.optString("status"))
+                        || "unknown".equals(moved.optString("status")))
+                    return finish(moved.put("searchScroll", true), started, scrolls, driver);
+                searchedToEnd = !moved.optBoolean("performed");
+            }
+            driver.pause(Math.min(150, Math.max(1, deadline - driver.now())));
+        }
+
+        boolean performed = step.optBoolean("performed");
+        JSONObject result = new JSONObject(step.toString()).put("verified", "wait".equals(args.getString("action")) ? true : JSONObject.NULL);
+        JSONObject expect = args.optJSONObject("expect");
+        JSONObject probe = new JSONObject(args.toString()).put("action", "wait");
+        probe.remove("text");
+        if (expect == null && args.optJSONObject("selector") == null) {
+            // A container-only scroll has no semantic target for an after probe.
+            probe.put("action", "scroll");
+        }
+        if (expect != null) probe.put("selector", expect.getJSONObject("selector"));
+        do {
+            driver.checkCancelled();
+            JSONObject after = driver.step(probe, false);
+            result.put("after", after);
+            if (expect == null) break;
+            boolean matched = "observed".equals(after.optString("status"));
+            JSONObject target = after.optJSONObject("target");
+            if (expect.has("checked")) matched &= target != null && target.optBoolean("checkable")
+                    && target.optBoolean("checked") == expect.getBoolean("checked");
+            if (expect.has("enabled")) matched &= target != null && target.optBoolean("enabled") == expect.getBoolean("enabled");
+            if (matched) return finish(result.put("status", "completed").put("verified", true), started, scrolls, driver);
+            if ("blocked".equals(after.optString("status")) || "ambiguous".equals(after.optString("status"))) break;
+            if (driver.now() >= deadline) break;
+            driver.pause(Math.min(150, Math.max(1, deadline - driver.now())));
+        } while (true);
+        if (expect != null) {
+            result.put("status", performed ? "unverified" : "timed_out").put("verified", false).put("isError", true)
+                    .put("next", "Read after before retrying; the action was not repeated.");
+        }
+        return finish(result, started, scrolls, driver);
+    }
+
+    private static JSONObject timeout(JSONObject step, boolean performed) throws JSONException {
+        return step.put("status", "timed_out").put("performed", performed).put("isError", true)
+                .put("errorCode", "UI_TARGET_TIMEOUT");
+    }
+    private static JSONObject finish(JSONObject result, long started, int scrolls, Driver driver) throws JSONException {
+        return result.put("elapsedMs", Math.max(0, driver.now() - started)).put("searchScrolls", scrolls);
+    }
+    private static void fail(String message) { throw new CommandRuntime.CommandInputException("ui.perform: " + message); }
+
+    static JSONObject schema() throws JSONException {
+        JSONObject selector = new JSONObject().put("type", "object").put("properties", new JSONObject()
+                .put("text", string(500)).put("viewId", string(500)).put("contentDescription", string(500)).put("className", string(255)))
+                .put("additionalProperties", false);
+        return new JSONObject().put("type", "object").put("properties", new JSONObject()
+                .put("packageName", string(255))
+                .put("action", new JSONObject().put("type", "string").put("enum", new JSONArray().put("click").put("long_click").put("type").put("scroll").put("wait")))
+                .put("selector", selector)
+                .put("scrollSelector", selector)
+                .put("text", new JSONObject().put("type", "string").put("maxLength", 8192))
+                .put("direction", new JSONObject().put("type", "string").put("enum", new JSONArray().put("forward").put("backward")).put("default", "forward"))
+                .put("timeoutMs", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 15000).put("default", 5000))
+                .put("maxScrolls", new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 10).put("default", 0))
+                .put("expect", new JSONObject().put("type", "object").put("properties", new JSONObject()
+                        .put("selector", selector).put("checked", new JSONObject().put("type", "boolean"))
+                        .put("enabled", new JSONObject().put("type", "boolean")))
+                        .put("required", new JSONArray().put("selector")).put("additionalProperties", false)))
+                .put("required", new JSONArray().put("packageName").put("action")).put("additionalProperties", false);
+    }
+    private static JSONObject string(int max) throws JSONException {
+        return new JSONObject().put("type", "string").put("minLength", 1).put("maxLength", max);
+    }
+}

@@ -11,7 +11,7 @@ final class CapabilityIndex {
             "picoadb.shell", "picoadb.exec", "picoadb.set_enabled", "picoadb.authorize_control",
             "phone.wake", "phone.home", "camera.capture", "phone.speak",
             "human.help", "human.help.status", "notification.list", "notification.reply",
-            "ui.inspect", "ui.action", "ui.type", "ui.scroll", "screen.capture",
+            "ui.inspect", "ui.perform", "ui.action", "ui.type", "ui.scroll", "screen.capture",
             "app.list", "app.launch", "url.open", "location.get"));
     static String tool(String id) {
         if (DIRECT.contains(id)) return id.replace('.', '_');
@@ -60,6 +60,7 @@ final class CapabilityIndex {
             case "notification.invoke_action": return "Invoke a discovered notification button";
             case "notification.reply": return "Send a reply via a notification";
             case "ui.inspect": return "Read the current UI and observationId";
+            case "ui.perform": return "Find/wait/scroll/act/verify on phone in one call; packageName + stable selector";
             case "ui.action": return "Click/long-press a UI target or screenshot point; back/home/recents";
             case "ui.type": return "Type via a UI selector or the focused input connection";
             case "ui.scroll": return "Scroll a UI container or swipe between screenshot points";
@@ -88,7 +89,7 @@ final class CapabilityIndex {
             case "dev": return "Develop projects: install packages, run jobs, logs, snapshots and public tunnels";
             case "node.status": return "Read Node.js program state";
             case "node.stop": return "Stop the Node.js program";
-            case "app.update": return "Install PickPico from verified APK URL and hash";
+            case "app.update": return "Install a newer PickPico APK from URL with matching package and signing certificate";
             case "app.update_check": return "Check for a PickPico update";
             case "app.update_latest": return "Install latest PickPico update";
             case "app.update_status": return "Read PickPico installation progress";
