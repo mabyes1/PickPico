@@ -120,6 +120,14 @@ public final class AgentFacingOutputTest {
         assertTrue(result.getBoolean("verified"));
     }
 
+    @Test public void warnsWhenExpectWasAlreadyTrueBeforeActing() throws Exception {
+        JSONArray before = new JSONArray().put(new JSONObject().put("text", "Screen timeout").put("viewId", "android:id/title"));
+        assertTrue(LocalUiOperation.shownIn(before, new JSONObject().put("text", "Screen timeout").put("viewId", "android:id/title")));
+        assertFalse(LocalUiOperation.shownIn(before, new JSONObject().put("text", "10 minutes")));
+        assertFalse("className cannot be checked on a compact screen",
+                LocalUiOperation.shownIn(before, new JSONObject().put("text", "Screen timeout").put("className", "TextView")));
+    }
+
     @Test public void notificationItemsDropEmptyAndRepeatedFields() throws Exception {
         JSONObject item = McpNotificationListenerService.listItem(new JSONObject()
                 .put("key", "k").put("appLabel", "LINE").put("packageName", "jp.naver.line.android")

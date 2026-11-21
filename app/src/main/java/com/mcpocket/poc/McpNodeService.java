@@ -443,7 +443,8 @@ public final class McpNodeService extends Service implements McpToolActions {
                         .put("message", "Phone is locked; owner unlock required before running " + commandId)
                         .put("retryable", true)
                         .put("executionState", "not_started"))
-                .put("next", "Unlock the phone and retry " + commandId)
+                .put("next", "Call command_run phone.unlock {action:\"request\"} once: the owner authenticates "
+                        + "with one fingerprint and the phone stays unlocked while you keep working. Then retry " + commandId + ".")
                 .put("toolCallCount", callCount);
     }
 

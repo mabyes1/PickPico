@@ -88,6 +88,11 @@ final class LocalUiOperation {
         boolean performed = step.optBoolean("performed");
         JSONObject result = new JSONObject(step.toString()).put("verified", "wait".equals(args.getString("action")) ? true : JSONObject.NULL);
         JSONObject expect = args.optJSONObject("expect");
+        // A postcondition that already held before acting proves nothing about the action.
+        if (expect != null && performed && shownIn(step.optJSONArray("screen"), expect.getJSONObject("selector"))) {
+            result.put("expectMatchedBeforeAction", true).put("warning",
+                    "expect.selector was already on screen before acting; choose something only the result shows.");
+        }
         JSONObject probe = new JSONObject(args.toString()).put("action", "wait");
         probe.remove("text");
         if (expect == null && args.optJSONObject("selector") == null) {
@@ -152,6 +157,21 @@ final class LocalUiOperation {
     }
 
     private static final long SETTLE_MS = 1200;
+
+    /** Whether a compact screen has a node with every text/viewId/contentDescription the selector names. */
+    static boolean shownIn(JSONArray screen, JSONObject selector) throws JSONException {
+        if (screen == null || selector == null || selector.has("className")) return false;
+        for (int i = 0; i < screen.length(); i++) {
+            JSONObject node = screen.optJSONObject(i);
+            if (node == null) continue;
+            boolean all = true;
+            for (String key : new String[]{"text", "viewId", "contentDescription"}) {
+                if (selector.has(key) && !selector.getString(key).equals(node.optString(key))) all = false;
+            }
+            if (all) return true;
+        }
+        return false;
+    }
 
     private static JSONObject timeout(JSONObject step, boolean performed) throws JSONException {
         return step.put("status", "timed_out").put("performed", performed).put("isError", true)
