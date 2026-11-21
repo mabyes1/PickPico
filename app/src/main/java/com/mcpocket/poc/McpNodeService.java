@@ -971,8 +971,8 @@ public final class McpNodeService extends Service implements McpToolActions {
                         .put("nodeStartedAt", nodeStartedAt)
                         .put("processStartedAt", PickPicoApplication.processStartedAt())
                         .put("processUptimeSeconds", PickPicoApplication.processUptimeSeconds())
-                        .put("relay", relayClient == null ? new JSONObject() : relayClient.diagnostics())
-                        .put("toolCallCount", callCount));
+                        .put("relayDiagnostics", "server_info"))
+                .put("toolCallCount", callCount);
     }
 
     @Override

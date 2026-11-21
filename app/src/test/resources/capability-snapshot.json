@@ -257,6 +257,11 @@
         "type": "string",
         "maxLength": 120
        },
+       "start": {
+        "description": "ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Use start/end or startEpochMs/endEpochMs.",
+        "type": "string",
+        "maxLength": 40
+       },
        "description": {
         "type": "string",
         "maxLength": 10000
@@ -265,17 +270,17 @@
         "type": "string",
         "maxLength": 1000
        },
+       "end": {
+        "type": "string",
+        "maxLength": 40
+       },
        "endEpochMs": {"type": "integer"},
        "title": {
         "type": "string",
         "maxLength": 500
        }
       },
-      "required": [
-       "title",
-       "startEpochMs",
-       "endEpochMs"
-      ]
+      "required": ["title"]
      },
      "available": true,
      "description": "Create a calendar event",
@@ -289,7 +294,7 @@
     }]
    },
    "content": [{
-    "text": "{\"guides\":[],\"schemaVersion\":\"0.17.47\",\"fallbackRecommended\":false,\"query\":\"calendar create\",\"totalCandidates\":1,\"count\":1,\"discoveryHint\":\"Use the returned tool and inputSchema; missing schema: capability_status(id).\",\"matches\":[{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"allDay\":{\"default\":false,\"type\":\"boolean\"},\"calendarId\":{\"pattern\":\"^[0-9]+$\",\"description\":\"Target calendar ID. If omitted, PickPico chooses a writable visible calendar.\",\"type\":\"string\",\"maxLength\":32},\"startEpochMs\":{\"type\":\"integer\"},\"timezone\":{\"type\":\"string\",\"maxLength\":120},\"description\":{\"type\":\"string\",\"maxLength\":10000},\"location\":{\"type\":\"string\",\"maxLength\":1000},\"endEpochMs\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"maxLength\":500}},\"required\":[\"title\",\"startEpochMs\",\"endEpochMs\"]},\"available\":true,\"description\":\"Create a calendar event\",\"risk\":\"calendar_write\",\"id\":\"calendar.create\",\"state\":\"available\",\"category\":\"calendar\",\"sideEffect\":true,\"tool\":\"command_run\",\"group\":\"core\"}]}",
+    "text": "{\"guides\":[],\"schemaVersion\":\"0.17.47\",\"fallbackRecommended\":false,\"query\":\"calendar create\",\"totalCandidates\":1,\"count\":1,\"discoveryHint\":\"Use the returned tool and inputSchema; missing schema: capability_status(id).\",\"matches\":[{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"allDay\":{\"default\":false,\"type\":\"boolean\"},\"calendarId\":{\"pattern\":\"^[0-9]+$\",\"description\":\"Target calendar ID. If omitted, PickPico chooses a writable visible calendar.\",\"type\":\"string\",\"maxLength\":32},\"startEpochMs\":{\"type\":\"integer\"},\"timezone\":{\"type\":\"string\",\"maxLength\":120},\"start\":{\"description\":\"ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Use start/end or startEpochMs/endEpochMs.\",\"type\":\"string\",\"maxLength\":40},\"description\":{\"type\":\"string\",\"maxLength\":10000},\"location\":{\"type\":\"string\",\"maxLength\":1000},\"end\":{\"type\":\"string\",\"maxLength\":40},\"endEpochMs\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"maxLength\":500}},\"required\":[\"title\"]},\"available\":true,\"description\":\"Create a calendar event\",\"risk\":\"calendar_write\",\"id\":\"calendar.create\",\"state\":\"available\",\"category\":\"calendar\",\"sideEffect\":true,\"tool\":\"command_run\",\"group\":\"core\"}]}",
     "type": "text"
    }]
   },
@@ -3132,27 +3137,6 @@
       "inputSchema": {
        "additionalProperties": false,
        "type": "object",
-       "properties": {"packageName": {
-        "minLength": 1,
-        "type": "string",
-        "maxLength": 255
-       }},
-       "required": ["packageName"]
-      },
-      "available": true,
-      "description": "Open an installed app by package name",
-      "risk": "physical_action",
-      "id": "app.launch",
-      "state": "available",
-      "category": "app",
-      "sideEffect": true,
-      "tool": "app_launch",
-      "group": "core"
-     },
-     {
-      "inputSchema": {
-       "additionalProperties": false,
-       "type": "object",
        "properties": {
         "sha256": {
          "minLength": 64,
@@ -3182,6 +3166,27 @@
       "category": "app",
       "sideEffect": true,
       "tool": "command_run",
+      "group": "core"
+     },
+     {
+      "inputSchema": {
+       "additionalProperties": false,
+       "type": "object",
+       "properties": {"packageName": {
+        "minLength": 1,
+        "type": "string",
+        "maxLength": 255
+       }},
+       "required": ["packageName"]
+      },
+      "available": true,
+      "description": "Open an installed app by package name",
+      "risk": "physical_action",
+      "id": "app.launch",
+      "state": "available",
+      "category": "app",
+      "sideEffect": true,
+      "tool": "app_launch",
       "group": "core"
      },
      {
@@ -3251,7 +3256,7 @@
     ]
    },
    "content": [{
-    "text": "{\"guides\":[],\"schemaVersion\":\"0.17.47\",\"fallbackRecommended\":false,\"query\":\"install apk\",\"totalCandidates\":7,\"count\":5,\"discoveryHint\":\"Use the returned tool and inputSchema; missing schema: capability_status(id).\",\"matches\":[{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"packageName\":{\"minLength\":1,\"type\":\"string\",\"maxLength\":255}},\"required\":[\"packageName\"]},\"available\":true,\"description\":\"Open an installed app by package name\",\"risk\":\"physical_action\",\"id\":\"app.launch\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":true,\"tool\":\"app_launch\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"sha256\":{\"minLength\":64,\"description\":\"Optional SHA-256 of the exact APK bytes; the signing certificate is always checked.\",\"type\":\"string\",\"maxLength\":64},\"allowSameVersion\":{\"default\":false,\"description\":\"Development-only override for reinstalling the same version.\",\"type\":\"boolean\"},\"url\":{\"minLength\":8,\"description\":\"HTTP(S) URL for the candidate PickPico APK.\",\"type\":\"string\",\"maxLength\":4096}},\"required\":[\"url\"]},\"available\":true,\"description\":\"Install a newer PickPico APK from URL with matching package and signing certificate\",\"risk\":\"software_update\",\"id\":\"app.update\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":true,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"maxLength\":120},\"limit\":{\"default\":100,\"maximum\":300,\"type\":\"integer\",\"minimum\":1}}},\"available\":true,\"description\":\"Find installed apps and package names\",\"risk\":\"read_only\",\"id\":\"app.list\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":false,\"tool\":\"app_list\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"manifestUrl\":{\"minLength\":8,\"description\":\"Optional HTTP(S) update manifest URL. Defaults to <configured relay>/v1/update/latest.\",\"type\":\"string\",\"maxLength\":4096}}},\"available\":true,\"description\":\"Check for a PickPico update\",\"risk\":\"read_only\",\"id\":\"app.update_check\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":false,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{}},\"available\":true,\"description\":\"Read PickPico installation progress\",\"risk\":\"read_only\",\"id\":\"app.update_status\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":false,\"tool\":\"command_run\",\"group\":\"core\"}]}",
+    "text": "{\"guides\":[],\"schemaVersion\":\"0.17.47\",\"fallbackRecommended\":false,\"query\":\"install apk\",\"totalCandidates\":7,\"count\":5,\"discoveryHint\":\"Use the returned tool and inputSchema; missing schema: capability_status(id).\",\"matches\":[{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"sha256\":{\"minLength\":64,\"description\":\"Optional SHA-256 of the exact APK bytes; the signing certificate is always checked.\",\"type\":\"string\",\"maxLength\":64},\"allowSameVersion\":{\"default\":false,\"description\":\"Development-only override for reinstalling the same version.\",\"type\":\"boolean\"},\"url\":{\"minLength\":8,\"description\":\"HTTP(S) URL for the candidate PickPico APK.\",\"type\":\"string\",\"maxLength\":4096}},\"required\":[\"url\"]},\"available\":true,\"description\":\"Install a newer PickPico APK from URL with matching package and signing certificate\",\"risk\":\"software_update\",\"id\":\"app.update\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":true,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"packageName\":{\"minLength\":1,\"type\":\"string\",\"maxLength\":255}},\"required\":[\"packageName\"]},\"available\":true,\"description\":\"Open an installed app by package name\",\"risk\":\"physical_action\",\"id\":\"app.launch\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":true,\"tool\":\"app_launch\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"maxLength\":120},\"limit\":{\"default\":100,\"maximum\":300,\"type\":\"integer\",\"minimum\":1}}},\"available\":true,\"description\":\"Find installed apps and package names\",\"risk\":\"read_only\",\"id\":\"app.list\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":false,\"tool\":\"app_list\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"manifestUrl\":{\"minLength\":8,\"description\":\"Optional HTTP(S) update manifest URL. Defaults to <configured relay>/v1/update/latest.\",\"type\":\"string\",\"maxLength\":4096}}},\"available\":true,\"description\":\"Check for a PickPico update\",\"risk\":\"read_only\",\"id\":\"app.update_check\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":false,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{}},\"available\":true,\"description\":\"Read PickPico installation progress\",\"risk\":\"read_only\",\"id\":\"app.update_status\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":false,\"tool\":\"command_run\",\"group\":\"core\"}]}",
     "type": "text"
    }]
   },
@@ -4097,52 +4102,6 @@
       "inputSchema": {
        "additionalProperties": false,
        "type": "object",
-       "properties": {
-        "allDay": {
-         "default": false,
-         "type": "boolean"
-        },
-        "eventId": {
-         "pattern": "^[0-9]+$",
-         "description": "Calendar event ID to update.",
-         "type": "string",
-         "maxLength": 32
-        },
-        "startEpochMs": {"type": "integer"},
-        "timezone": {
-         "type": "string",
-         "maxLength": 120
-        },
-        "description": {
-         "type": "string",
-         "maxLength": 10000
-        },
-        "location": {
-         "type": "string",
-         "maxLength": 1000
-        },
-        "endEpochMs": {"type": "integer"},
-        "title": {
-         "type": "string",
-         "maxLength": 500
-        }
-       },
-       "required": ["eventId"]
-      },
-      "available": true,
-      "description": "Edit an event by eventId",
-      "risk": "calendar_write",
-      "id": "calendar.update",
-      "state": "available",
-      "category": "calendar",
-      "sideEffect": true,
-      "tool": "command_run",
-      "group": "core"
-     },
-     {
-      "inputSchema": {
-       "additionalProperties": false,
-       "type": "object",
        "properties": {"manifestUrl": {
         "minLength": 8,
         "description": "Optional HTTP(S) update manifest URL. Defaults to <configured relay>/v1/update/latest.",
@@ -4231,11 +4190,66 @@
       "sideEffect": true,
       "tool": "command_run",
       "group": "core"
+     },
+     {
+      "inputSchema": {
+       "additionalProperties": false,
+       "type": "object",
+       "properties": {
+        "allDay": {
+         "default": false,
+         "type": "boolean"
+        },
+        "eventId": {
+         "pattern": "^[0-9]+$",
+         "description": "Calendar event ID to update.",
+         "type": "string",
+         "maxLength": 32
+        },
+        "startEpochMs": {"type": "integer"},
+        "timezone": {
+         "type": "string",
+         "maxLength": 120
+        },
+        "start": {
+         "description": "ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Use start/end or startEpochMs/endEpochMs.",
+         "type": "string",
+         "maxLength": 40
+        },
+        "description": {
+         "type": "string",
+         "maxLength": 10000
+        },
+        "location": {
+         "type": "string",
+         "maxLength": 1000
+        },
+        "end": {
+         "type": "string",
+         "maxLength": 40
+        },
+        "endEpochMs": {"type": "integer"},
+        "title": {
+         "type": "string",
+         "maxLength": 500
+        }
+       },
+       "required": ["eventId"]
+      },
+      "available": true,
+      "description": "Edit an event by eventId",
+      "risk": "calendar_write",
+      "id": "calendar.update",
+      "state": "available",
+      "category": "calendar",
+      "sideEffect": true,
+      "tool": "command_run",
+      "group": "core"
      }
     ]
    },
    "content": [{
-    "text": "{\"guides\":[],\"schemaVersion\":\"0.17.47\",\"fallbackRecommended\":false,\"query\":\"update pickpico\",\"totalCandidates\":31,\"count\":5,\"discoveryHint\":\"Use the returned tool and inputSchema; missing schema: capability_status(id).\",\"matches\":[{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"allDay\":{\"default\":false,\"type\":\"boolean\"},\"eventId\":{\"pattern\":\"^[0-9]+$\",\"description\":\"Calendar event ID to update.\",\"type\":\"string\",\"maxLength\":32},\"startEpochMs\":{\"type\":\"integer\"},\"timezone\":{\"type\":\"string\",\"maxLength\":120},\"description\":{\"type\":\"string\",\"maxLength\":10000},\"location\":{\"type\":\"string\",\"maxLength\":1000},\"endEpochMs\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"maxLength\":500}},\"required\":[\"eventId\"]},\"available\":true,\"description\":\"Edit an event by eventId\",\"risk\":\"calendar_write\",\"id\":\"calendar.update\",\"state\":\"available\",\"category\":\"calendar\",\"sideEffect\":true,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"manifestUrl\":{\"minLength\":8,\"description\":\"Optional HTTP(S) update manifest URL. Defaults to <configured relay>/v1/update/latest.\",\"type\":\"string\",\"maxLength\":4096}}},\"available\":true,\"description\":\"Check for a PickPico update\",\"risk\":\"read_only\",\"id\":\"app.update_check\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":false,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"manifestUrl\":{\"minLength\":8,\"description\":\"Optional HTTP(S) update manifest URL. Defaults to <configured relay>/v1/update/latest.\",\"type\":\"string\",\"maxLength\":4096}}},\"available\":true,\"description\":\"Install latest PickPico update\",\"risk\":\"software_update\",\"id\":\"app.update_latest\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":true,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{}},\"available\":true,\"description\":\"Read PickPico installation progress\",\"risk\":\"read_only\",\"id\":\"app.update_status\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":false,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"sha256\":{\"minLength\":64,\"description\":\"Optional SHA-256 of the exact APK bytes; the signing certificate is always checked.\",\"type\":\"string\",\"maxLength\":64},\"allowSameVersion\":{\"default\":false,\"description\":\"Development-only override for reinstalling the same version.\",\"type\":\"boolean\"},\"url\":{\"minLength\":8,\"description\":\"HTTP(S) URL for the candidate PickPico APK.\",\"type\":\"string\",\"maxLength\":4096}},\"required\":[\"url\"]},\"available\":true,\"description\":\"Install a newer PickPico APK from URL with matching package and signing certificate\",\"risk\":\"software_update\",\"id\":\"app.update\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":true,\"tool\":\"command_run\",\"group\":\"core\"}]}",
+    "text": "{\"guides\":[],\"schemaVersion\":\"0.17.47\",\"fallbackRecommended\":false,\"query\":\"update pickpico\",\"totalCandidates\":31,\"count\":5,\"discoveryHint\":\"Use the returned tool and inputSchema; missing schema: capability_status(id).\",\"matches\":[{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"manifestUrl\":{\"minLength\":8,\"description\":\"Optional HTTP(S) update manifest URL. Defaults to <configured relay>/v1/update/latest.\",\"type\":\"string\",\"maxLength\":4096}}},\"available\":true,\"description\":\"Check for a PickPico update\",\"risk\":\"read_only\",\"id\":\"app.update_check\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":false,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"manifestUrl\":{\"minLength\":8,\"description\":\"Optional HTTP(S) update manifest URL. Defaults to <configured relay>/v1/update/latest.\",\"type\":\"string\",\"maxLength\":4096}}},\"available\":true,\"description\":\"Install latest PickPico update\",\"risk\":\"software_update\",\"id\":\"app.update_latest\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":true,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{}},\"available\":true,\"description\":\"Read PickPico installation progress\",\"risk\":\"read_only\",\"id\":\"app.update_status\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":false,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"sha256\":{\"minLength\":64,\"description\":\"Optional SHA-256 of the exact APK bytes; the signing certificate is always checked.\",\"type\":\"string\",\"maxLength\":64},\"allowSameVersion\":{\"default\":false,\"description\":\"Development-only override for reinstalling the same version.\",\"type\":\"boolean\"},\"url\":{\"minLength\":8,\"description\":\"HTTP(S) URL for the candidate PickPico APK.\",\"type\":\"string\",\"maxLength\":4096}},\"required\":[\"url\"]},\"available\":true,\"description\":\"Install a newer PickPico APK from URL with matching package and signing certificate\",\"risk\":\"software_update\",\"id\":\"app.update\",\"state\":\"available\",\"category\":\"app\",\"sideEffect\":true,\"tool\":\"command_run\",\"group\":\"core\"},{\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"allDay\":{\"default\":false,\"type\":\"boolean\"},\"eventId\":{\"pattern\":\"^[0-9]+$\",\"description\":\"Calendar event ID to update.\",\"type\":\"string\",\"maxLength\":32},\"startEpochMs\":{\"type\":\"integer\"},\"timezone\":{\"type\":\"string\",\"maxLength\":120},\"start\":{\"description\":\"ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Use start/end or startEpochMs/endEpochMs.\",\"type\":\"string\",\"maxLength\":40},\"description\":{\"type\":\"string\",\"maxLength\":10000},\"location\":{\"type\":\"string\",\"maxLength\":1000},\"end\":{\"type\":\"string\",\"maxLength\":40},\"endEpochMs\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"maxLength\":500}},\"required\":[\"eventId\"]},\"available\":true,\"description\":\"Edit an event by eventId\",\"risk\":\"calendar_write\",\"id\":\"calendar.update\",\"state\":\"available\",\"category\":\"calendar\",\"sideEffect\":true,\"tool\":\"command_run\",\"group\":\"core\"}]}",
     "type": "text"
    }]
   },
@@ -8524,6 +8538,11 @@
         "type": "string",
         "maxLength": 120
        },
+       "start": {
+        "description": "ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Use start/end or startEpochMs/endEpochMs.",
+        "type": "string",
+        "maxLength": 40
+       },
        "description": {
         "type": "string",
         "maxLength": 10000
@@ -8532,17 +8551,17 @@
         "type": "string",
         "maxLength": 1000
        },
+       "end": {
+        "type": "string",
+        "maxLength": 40
+       },
        "endEpochMs": {"type": "integer"},
        "title": {
         "type": "string",
         "maxLength": 500
        }
       },
-      "required": [
-       "title",
-       "startEpochMs",
-       "endEpochMs"
-      ]
+      "required": ["title"]
      },
      "available": true,
      "description": "Create a calendar event",
@@ -8565,7 +8584,7 @@
      "group": "core"
     },
     "content": [{
-     "text": "{\"schemaVersion\":\"0.17.47\",\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"allDay\":{\"default\":false,\"type\":\"boolean\"},\"calendarId\":{\"pattern\":\"^[0-9]+$\",\"description\":\"Target calendar ID. If omitted, PickPico chooses a writable visible calendar.\",\"type\":\"string\",\"maxLength\":32},\"startEpochMs\":{\"type\":\"integer\"},\"timezone\":{\"type\":\"string\",\"maxLength\":120},\"description\":{\"type\":\"string\",\"maxLength\":10000},\"location\":{\"type\":\"string\",\"maxLength\":1000},\"endEpochMs\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"maxLength\":500}},\"required\":[\"title\",\"startEpochMs\",\"endEpochMs\"]},\"available\":true,\"description\":\"Create a calendar event\",\"sideEffect\":true,\"tool\":\"command_run\",\"call\":{\"template\":true,\"requiredCallerArguments\":[\"agent\"],\"arguments\":{\"arguments\":{},\"commandId\":\"calendar.create\"},\"tool\":\"command_run\"},\"isError\":false,\"risk\":\"calendar_write\",\"id\":\"calendar.create\",\"state\":\"available\",\"category\":\"calendar\",\"group\":\"core\"}",
+     "text": "{\"schemaVersion\":\"0.17.47\",\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"allDay\":{\"default\":false,\"type\":\"boolean\"},\"calendarId\":{\"pattern\":\"^[0-9]+$\",\"description\":\"Target calendar ID. If omitted, PickPico chooses a writable visible calendar.\",\"type\":\"string\",\"maxLength\":32},\"startEpochMs\":{\"type\":\"integer\"},\"timezone\":{\"type\":\"string\",\"maxLength\":120},\"start\":{\"description\":\"ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Use start/end or startEpochMs/endEpochMs.\",\"type\":\"string\",\"maxLength\":40},\"description\":{\"type\":\"string\",\"maxLength\":10000},\"location\":{\"type\":\"string\",\"maxLength\":1000},\"end\":{\"type\":\"string\",\"maxLength\":40},\"endEpochMs\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"maxLength\":500}},\"required\":[\"title\"]},\"available\":true,\"description\":\"Create a calendar event\",\"sideEffect\":true,\"tool\":\"command_run\",\"call\":{\"template\":true,\"requiredCallerArguments\":[\"agent\"],\"arguments\":{\"arguments\":{},\"commandId\":\"calendar.create\"},\"tool\":\"command_run\"},\"isError\":false,\"risk\":\"calendar_write\",\"id\":\"calendar.create\",\"state\":\"available\",\"category\":\"calendar\",\"group\":\"core\"}",
      "type": "text"
     }]
    }
@@ -8586,6 +8605,11 @@
       "additionalProperties": false,
       "type": "object",
       "properties": {
+       "includeCalendars": {
+        "default": false,
+        "description": "Also list every calendar with its ID and access level.",
+        "type": "boolean"
+       },
        "calendarId": {
         "pattern": "^[0-9]+$",
         "description": "Optional calendar ID filter.",
@@ -8596,11 +8620,21 @@
         "description": "Inclusive start in Unix epoch milliseconds. Defaults to now.",
         "type": "integer"
        },
+       "start": {
+        "description": "Inclusive start. ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Defaults to now.",
+        "type": "string",
+        "maxLength": 40
+       },
        "limit": {
         "default": 50,
         "maximum": 200,
         "type": "integer",
         "minimum": 1
+       },
+       "end": {
+        "description": "Exclusive end. Defaults to seven days after start.",
+        "type": "string",
+        "maxLength": 40
        },
        "endEpochMs": {
         "description": "Exclusive end in Unix epoch milliseconds. Defaults to seven days after start.",
@@ -8629,7 +8663,7 @@
      "group": "core"
     },
     "content": [{
-     "text": "{\"schemaVersion\":\"0.17.47\",\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"calendarId\":{\"pattern\":\"^[0-9]+$\",\"description\":\"Optional calendar ID filter.\",\"type\":\"string\",\"maxLength\":32},\"startEpochMs\":{\"description\":\"Inclusive start in Unix epoch milliseconds. Defaults to now.\",\"type\":\"integer\"},\"limit\":{\"default\":50,\"maximum\":200,\"type\":\"integer\",\"minimum\":1},\"endEpochMs\":{\"description\":\"Exclusive end in Unix epoch milliseconds. Defaults to seven days after start.\",\"type\":\"integer\"}}},\"available\":true,\"description\":\"Read calendar events in a time range\",\"sideEffect\":false,\"tool\":\"command_run\",\"call\":{\"template\":true,\"requiredCallerArguments\":[\"agent\"],\"arguments\":{\"arguments\":{},\"commandId\":\"calendar.list\"},\"tool\":\"command_run\"},\"isError\":false,\"risk\":\"read_only\",\"id\":\"calendar.list\",\"state\":\"available\",\"category\":\"calendar\",\"group\":\"core\"}",
+     "text": "{\"schemaVersion\":\"0.17.47\",\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"includeCalendars\":{\"default\":false,\"description\":\"Also list every calendar with its ID and access level.\",\"type\":\"boolean\"},\"calendarId\":{\"pattern\":\"^[0-9]+$\",\"description\":\"Optional calendar ID filter.\",\"type\":\"string\",\"maxLength\":32},\"startEpochMs\":{\"description\":\"Inclusive start in Unix epoch milliseconds. Defaults to now.\",\"type\":\"integer\"},\"start\":{\"description\":\"Inclusive start. ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Defaults to now.\",\"type\":\"string\",\"maxLength\":40},\"limit\":{\"default\":50,\"maximum\":200,\"type\":\"integer\",\"minimum\":1},\"end\":{\"description\":\"Exclusive end. Defaults to seven days after start.\",\"type\":\"string\",\"maxLength\":40},\"endEpochMs\":{\"description\":\"Exclusive end in Unix epoch milliseconds. Defaults to seven days after start.\",\"type\":\"integer\"}}},\"available\":true,\"description\":\"Read calendar events in a time range\",\"sideEffect\":false,\"tool\":\"command_run\",\"call\":{\"template\":true,\"requiredCallerArguments\":[\"agent\"],\"arguments\":{\"arguments\":{},\"commandId\":\"calendar.list\"},\"tool\":\"command_run\"},\"isError\":false,\"risk\":\"read_only\",\"id\":\"calendar.list\",\"state\":\"available\",\"category\":\"calendar\",\"group\":\"core\"}",
      "type": "text"
     }]
    }
@@ -10082,6 +10116,11 @@
         "type": "string",
         "maxLength": 120
        },
+       "start": {
+        "description": "ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Use start/end or startEpochMs/endEpochMs.",
+        "type": "string",
+        "maxLength": 40
+       },
        "description": {
         "type": "string",
         "maxLength": 10000
@@ -10089,6 +10128,10 @@
        "location": {
         "type": "string",
         "maxLength": 1000
+       },
+       "end": {
+        "type": "string",
+        "maxLength": 40
        },
        "endEpochMs": {"type": "integer"},
        "title": {
@@ -10119,7 +10162,7 @@
      "group": "core"
     },
     "content": [{
-     "text": "{\"schemaVersion\":\"0.17.47\",\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"allDay\":{\"default\":false,\"type\":\"boolean\"},\"eventId\":{\"pattern\":\"^[0-9]+$\",\"description\":\"Calendar event ID to update.\",\"type\":\"string\",\"maxLength\":32},\"startEpochMs\":{\"type\":\"integer\"},\"timezone\":{\"type\":\"string\",\"maxLength\":120},\"description\":{\"type\":\"string\",\"maxLength\":10000},\"location\":{\"type\":\"string\",\"maxLength\":1000},\"endEpochMs\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"maxLength\":500}},\"required\":[\"eventId\"]},\"available\":true,\"description\":\"Edit an event by eventId\",\"sideEffect\":true,\"tool\":\"command_run\",\"call\":{\"template\":true,\"requiredCallerArguments\":[\"agent\"],\"arguments\":{\"arguments\":{},\"commandId\":\"calendar.update\"},\"tool\":\"command_run\"},\"isError\":false,\"risk\":\"calendar_write\",\"id\":\"calendar.update\",\"state\":\"available\",\"category\":\"calendar\",\"group\":\"core\"}",
+     "text": "{\"schemaVersion\":\"0.17.47\",\"inputSchema\":{\"additionalProperties\":false,\"type\":\"object\",\"properties\":{\"allDay\":{\"default\":false,\"type\":\"boolean\"},\"eventId\":{\"pattern\":\"^[0-9]+$\",\"description\":\"Calendar event ID to update.\",\"type\":\"string\",\"maxLength\":32},\"startEpochMs\":{\"type\":\"integer\"},\"timezone\":{\"type\":\"string\",\"maxLength\":120},\"start\":{\"description\":\"ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Use start/end or startEpochMs/endEpochMs.\",\"type\":\"string\",\"maxLength\":40},\"description\":{\"type\":\"string\",\"maxLength\":10000},\"location\":{\"type\":\"string\",\"maxLength\":1000},\"end\":{\"type\":\"string\",\"maxLength\":40},\"endEpochMs\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\",\"maxLength\":500}},\"required\":[\"eventId\"]},\"available\":true,\"description\":\"Edit an event by eventId\",\"sideEffect\":true,\"tool\":\"command_run\",\"call\":{\"template\":true,\"requiredCallerArguments\":[\"agent\"],\"arguments\":{\"arguments\":{},\"commandId\":\"calendar.update\"},\"tool\":\"command_run\"},\"isError\":false,\"risk\":\"calendar_write\",\"id\":\"calendar.update\",\"state\":\"available\",\"category\":\"calendar\",\"group\":\"core\"}",
      "type": "text"
     }]
    }

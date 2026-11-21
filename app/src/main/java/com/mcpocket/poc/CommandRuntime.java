@@ -552,6 +552,7 @@ final class CommandRuntime {
                 "calendar.list",
                 calendarListSchema(),
                 (arguments, callCount) -> {
+                    normalizeCalendarTimes(arguments);
                     long start = arguments.optLong("startEpochMs", System.currentTimeMillis());
                     long end = arguments.optLong("endEpochMs", start + 7L * 24L * 60L * 60L * 1000L);
                     if (end <= start) {
@@ -579,6 +580,7 @@ final class CommandRuntime {
                 "calendar.create",
                 calendarCreateSchema(),
                 (arguments, callCount) -> {
+                    normalizeCalendarTimes(arguments);
                     validateCalendarTimes(arguments, true);
                     if (arguments.optString("title", "").trim().isEmpty()) {
                         throw new CommandInputException("calendar.create title must not be empty");
@@ -594,6 +596,7 @@ final class CommandRuntime {
                 calendarUpdateSchema(),
                 (arguments, callCount) -> {
                     validateNumericId(arguments.optString("eventId", ""), "calendar.update eventId");
+                    normalizeCalendarTimes(arguments);
                     validateCalendarTimes(arguments, false);
                     return actions.calendarUpdate(arguments, callCount);
                 });
@@ -1168,6 +1171,9 @@ final class CommandRuntime {
         if (id.equals("process.exec")) validateExecArguments(args);
         if (id.equals("contacts.get")) validateNumericId(args.optString("id"), "contacts.get id");
         if (id.equals("calendar.get") || id.equals("calendar.update") || id.equals("calendar.delete")) validateNumericId(args.optString("eventId"), "eventId");
+        if (id.startsWith("calendar.")) {
+            try { normalizeCalendarTimes(args); } catch (JSONException error) { throw new CommandInputException(error.getMessage()); }
+        }
         if (id.equals("calendar.create") || id.equals("calendar.update")) validateCalendarTimes(args, id.equals("calendar.create"));
         if (id.equals("calendar.create") && args.has("calendarId")) validateNumericId(args.optString("calendarId"), "calendarId");
         if (id.equals("file.pick") || id.equals("media.pick")) validatePickerArguments(args);
@@ -1858,6 +1864,12 @@ final class CommandRuntime {
         return new JSONObject()
                 .put("type", "object")
                 .put("properties", new JSONObject()
+                        .put("start", new JSONObject().put("type", "string").put("maxLength", 40)
+                                .put("description", "Inclusive start. ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Defaults to now."))
+                        .put("end", new JSONObject().put("type", "string").put("maxLength", 40)
+                                .put("description", "Exclusive end. Defaults to seven days after start."))
+                        .put("includeCalendars", new JSONObject().put("type", "boolean").put("default", false)
+                                .put("description", "Also list every calendar with its ID and access level."))
                         .put("startEpochMs", new JSONObject()
                                 .put("type", "integer")
                                 .put("description", "Inclusive start in Unix epoch milliseconds. Defaults to now."))
@@ -1889,7 +1901,7 @@ final class CommandRuntime {
         return new JSONObject()
                 .put("type", "object")
                 .put("properties", properties)
-                .put("required", new JSONArray().put("title").put("startEpochMs").put("endEpochMs"))
+                .put("required", new JSONArray().put("title"))
                 .put("additionalProperties", false);
     }
 
@@ -1908,6 +1920,9 @@ final class CommandRuntime {
                 .put("title", new JSONObject().put("type", "string").put("maxLength", 500))
                 .put("description", new JSONObject().put("type", "string").put("maxLength", 10000))
                 .put("location", new JSONObject().put("type", "string").put("maxLength", 1000))
+                .put("start", new JSONObject().put("type", "string").put("maxLength", 40)
+                        .put("description", "ISO-8601 in the phone time zone unless an offset is given, e.g. 2026-11-22T15:00 or 2026-11-22T15:00+08:00; a plain date means the start of that day. Use start/end or startEpochMs/endEpochMs."))
+                .put("end", new JSONObject().put("type", "string").put("maxLength", 40))
                 .put("startEpochMs", new JSONObject().put("type", "integer"))
                 .put("endEpochMs", new JSONObject().put("type", "integer"))
                 .put("allDay", new JSONObject().put("type", "boolean").put("default", false))
@@ -2154,14 +2169,27 @@ final class CommandRuntime {
         }
     }
 
+    /** ISO start/end become startEpochMs/endEpochMs; the rest of the calendar code sees one form. */
+    static void normalizeCalendarTimes(JSONObject arguments) throws JSONException {
+        boolean allDay = arguments.optBoolean("allDay", false);
+        for (String[] pair : new String[][]{{"start", "startEpochMs"}, {"end", "endEpochMs"}}) {
+            if (!arguments.has(pair[0])) continue;
+            if (arguments.has(pair[1])) {
+                throw new CommandInputException("Use either " + pair[0] + " or " + pair[1] + ", not both");
+            }
+            arguments.put(pair[1], TimeText.parse(arguments.getString(pair[0]), allDay, pair[0]));
+            arguments.remove(pair[0]);
+        }
+    }
+
     private static void validateCalendarTimes(JSONObject arguments, boolean requireBoth) {
         boolean hasStart = arguments.has("startEpochMs");
         boolean hasEnd = arguments.has("endEpochMs");
         if (requireBoth && (!hasStart || !hasEnd)) {
-            throw new CommandInputException("calendar event requires startEpochMs and endEpochMs");
+            throw new CommandInputException("calendar event requires start and end (ISO-8601) or startEpochMs and endEpochMs");
         }
         if (hasStart && hasEnd && arguments.optLong("endEpochMs") <= arguments.optLong("startEpochMs")) {
-            throw new CommandInputException("calendar event endEpochMs must be after startEpochMs");
+            throw new CommandInputException("calendar event end must be after start");
         }
         if (arguments.optString("title", "").length() > 500
                 || arguments.optString("description", "").length() > 10000

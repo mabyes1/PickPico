@@ -128,6 +128,44 @@ final class UiObservationStore {
         for (String prefix : windowPrefixes) if (path.startsWith(prefix)) return true;
         return false;
     }
+    /**
+     * Text of the row a node sits in: the nearest clickable ancestor (up to six levels) and
+     * every text under it, e.g. "TikTok · 13.2%". Empty when there is no such row.
+     */
+    static String rowText(JSONArray nodes, String path) throws JSONException {
+        java.util.Map<String, JSONObject> byPath = new java.util.HashMap<>();
+        for (int i = 0; i < nodes.length(); i++) byPath.put(nodes.getJSONObject(i).optString("path"), nodes.getJSONObject(i));
+        String row = null, current = path;
+        for (int level = 0; level < 6 && current.lastIndexOf('/') > 0; level++) {
+            current = current.substring(0, current.lastIndexOf('/'));
+            JSONObject ancestor = byPath.get(current);
+            if (ancestor != null && ancestor.optBoolean("clickable")) { row = current; break; }
+        }
+        if (row == null) return "";
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < nodes.length(); i++) {
+            JSONObject node = nodes.getJSONObject(i);
+            String nodePath = node.optString("path");
+            if (!nodePath.equals(row) && !nodePath.startsWith(row + "/")) continue;
+            String value = node.optString("text").isEmpty() ? node.optString("contentDescription") : node.optString("text");
+            if (value.isEmpty() || text.indexOf(value) >= 0) continue;
+            if (text.length() > 0) text.append(" · ");
+            text.append(value);
+            if (text.length() > 200) break;
+        }
+        return text.length() > 200 ? text.substring(0, 199) + "…" : text.toString();
+    }
+
+    /** A ui.perform target: what it is, what it can do and where it is, without raw action ids. */
+    static JSONObject briefTarget(JSONObject node) throws JSONException {
+        JSONObject brief = compact(node);
+        if (brief.optString("path").isEmpty()) brief.remove("path");
+        String className = node.optString("className");
+        if (!className.isEmpty()) brief.put("className", className.substring(className.lastIndexOf('.') + 1));
+        if (node.has("bounds")) brief.put("bounds", node.get("bounds"));
+        return brief;
+    }
+
     static boolean meaningful(JSONObject node) {
         return !node.optString("text").isEmpty() || !node.optString("contentDescription").isEmpty()
                 || node.optBoolean("clickable") || node.optBoolean("editable")

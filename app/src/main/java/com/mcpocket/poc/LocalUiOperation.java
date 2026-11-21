@@ -111,6 +111,20 @@ final class LocalUiOperation {
                 .put("errorCode", "UI_TARGET_TIMEOUT");
     }
     private static JSONObject finish(JSONObject result, long started, int scrolls, Driver driver) throws JSONException {
+        JSONObject after = result.optJSONObject("after");
+        if (after != null) {
+            // The screen after acting is the evidence; the one before it is stale by definition.
+            if (after.has("screen")) {
+                result.put("screen", after.remove("screen"));
+                result.put("screenTruncated", after.optBoolean("screenTruncated"));
+            }
+            after.remove("screenTruncated");
+            after.remove("packageName");
+            Object target = after.opt("target");
+            if (target != null && result.has("target") && target.toString().equals(result.get("target").toString())) {
+                after.remove("target");
+            }
+        }
         return result.put("elapsedMs", Math.max(0, driver.now() - started)).put("searchScrolls", scrolls);
     }
     private static void fail(String message) { throw new CommandRuntime.CommandInputException("ui.perform: " + message); }

@@ -367,16 +367,20 @@ final class CapabilityCatalog {
                 .describe("Stop the isolated PickPico Node.js runtime process."));
         add(cap("app.update", "app", "software_update", true)
                 .label("Install a newer PickPico APK from URL with matching package and signing certificate")
-                .describe("Download, verify, and hand a newer PickPico APK to Android's package installer."));
+                .describe("Download, verify, and hand a newer PickPico APK to Android's package installer.")
+                .aliases("pickpico self update upgrade apk install version 更新 升級 自我更新 安裝"));
         add(cap("app.update_check", "app", "read_only", false)
                 .label("Check for a PickPico update")
-                .describe("Check PickPico's configured update channel and report whether a newer signed APK is available."));
+                .describe("Check PickPico's configured update channel and report whether a newer signed APK is available.")
+                .aliases("pickpico self update upgrade new version available 更新 升級 新版 檢查"));
         add(cap("app.update_latest", "app", "software_update", true)
                 .label("Install latest PickPico update")
-                .describe("Resolve the latest PickPico release from the configured update channel and start the verified self-update flow."));
+                .describe("Resolve the latest PickPico release from the configured update channel and start the verified self-update flow.")
+                .aliases("pickpico self update upgrade latest version 更新 升級 自我更新 最新版"));
         add(cap("app.update_status", "app", "read_only", false)
                 .label("Read PickPico installation progress")
-                .describe("Return PickPico self-update progress, setup requirements, and installer status."));
+                .describe("Return PickPico self-update progress, setup requirements, and installer status.")
+                .aliases("pickpico self update upgrade progress 更新 升級 進度"));
         add(cap("process.run", "process", "restricted_process", true)
                 .label("Run a predefined diagnostic")
                 .describe("Run one predefined diagnostic process. Arbitrary shell strings and arguments are rejected.")

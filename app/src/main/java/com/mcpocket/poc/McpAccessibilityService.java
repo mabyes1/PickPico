@@ -306,7 +306,15 @@ public final class McpAccessibilityService extends AccessibilityService {
             String searchable = (node.optString("text") + " " + node.optString("contentDescription") + " " + node.optString("viewId")).toLowerCase(java.util.Locale.ROOT);
             if (!query.isEmpty() && !searchable.contains(query)) continue;
             if (matched++ < offset) continue;
-            if (result.length() < maxNodes) result.put(compact ? UiObservationStore.compact(node) : node);
+            if (result.length() < maxNodes) {
+                JSONObject item = compact ? UiObservationStore.compact(node) : new JSONObject(node.toString());
+                // "13.2%" alone is useless; say which row it belongs to.
+                if (!query.isEmpty()) {
+                    String row = UiObservationStore.rowText(all, node.optString("path"));
+                    if (!row.isEmpty()) item.put("row", row);
+                }
+                result.put(item);
+            }
         }
         JSONObject visible = arguments.optBoolean("includeInvisible", false) ? snapshot(service, false) : snapshot;
         String observationId = OBSERVATIONS.record(visible, android.os.SystemClock.elapsedRealtime());
@@ -418,6 +426,11 @@ public final class McpAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo node = findNode(service, arguments.optJSONObject("selector"));
         if (node == null) {
             return notFound(arguments.optJSONObject("selector"), callCount);
+        }
+        if (!node.isEditable()) {
+            return nodeActionResult(node, "set_text", false, callCount)
+                    .put("isError", true).put("errorCode", "TARGET_NOT_EDITABLE")
+                    .put("next", "This is a label or button, not an input. Click it to open the field, inspect again, then type into the editable node.");
         }
         String value = arguments.optString("text", "");
         if (arguments.optBoolean("append", false)) {
@@ -611,7 +624,7 @@ public final class McpAccessibilityService extends AccessibilityService {
                 .put("performed", false).put("isError", !found.isEmpty())
                 .put("errorCode", found.isEmpty() ? "UI_TARGET_NOT_FOUND" : "AMBIGUOUS_TARGET");
         AccessibilityNodeInfo target = found.get(0);
-        result.put("target", describeNode(target, "", 0));
+        result.put("target", UiObservationStore.briefTarget(describeNode(target, "", 0)));
         if (!execute) return result.put("status", "observed").put("performed", false);
         if (!target.refresh() || (args.has("selector") && !matches(target, args.getJSONObject("selector"))))
             return result.put("status", "not_ready").put("performed", false);
@@ -640,7 +653,7 @@ public final class McpAccessibilityService extends AccessibilityService {
                 ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
         else throw new CommandRuntime.CommandInputException("ui.perform unsupported action");
         return result.put("status", performed ? "performed" : "failed").put("performed", performed)
-                .put("isError", !performed).put("action", action).put("receiver", describeNode(receiver, "", 0));
+                .put("isError", !performed).put("action", action).put("receiver", UiObservationStore.briefTarget(describeNode(receiver, "", 0)));
     }
 
     private static void collectLocalTargets(AccessibilityNodeInfo node, JSONObject selector, String pkg,

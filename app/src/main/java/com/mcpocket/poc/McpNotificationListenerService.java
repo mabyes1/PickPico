@@ -57,29 +57,69 @@ public final class McpNotificationListenerService extends NotificationListenerSe
             return availability;
         }
         List<StatusBarNotification> items = activeNotifications();
-        int total = 0;
-        for (StatusBarNotification sbn : items)
-            if (includeOwn || !context.getPackageName().equals(sbn.getPackageName())) total++;
         items.sort(Comparator.comparingLong(StatusBarNotification::getPostTime).reversed());
-        JSONArray notifications = new JSONArray();
+        List<JSONObject> visible = new java.util.ArrayList<>();
+        java.util.Map<String, Integer> seen = new java.util.HashMap<>();
+        int summariesHidden = 0, duplicatesHidden = 0;
         for (StatusBarNotification sbn : items) {
             if (!includeOwn && context.getPackageName().equals(sbn.getPackageName())) {
                 continue;
             }
-            notifications.put(toJson(context, sbn));
-            if (notifications.length() >= limit) {
-                break;
+            JSONObject full = toJson(context, sbn);
+            Notification notification = sbn.getNotification();
+            // Group summaries ("3 new messages") carry no title or text of their own.
+            if (notification != null && (notification.flags & Notification.FLAG_GROUP_SUMMARY) != 0
+                    && full.optString("title").isEmpty() && full.optString("text").isEmpty()) {
+                summariesHidden++;
+                continue;
             }
+            JSONObject item = listItem(full);
+            // Some apps post one message twice (plain + conversation style); keep the one with actions.
+            String sameMessage = sbn.getPackageName() + "\u0000" + full.optString("title") + "\u0000"
+                    + full.optString("text") + "\u0000" + (sbn.getPostTime() / 2000L);
+            Integer previous = seen.get(sameMessage);
+            if (previous != null) {
+                duplicatesHidden++;
+                if (item.optInt("actionCount") > visible.get(previous).optInt("actionCount")) visible.set(previous, item);
+                continue;
+            }
+            seen.put(sameMessage, visible.size());
+            visible.add(item);
         }
-        return new JSONObject()
+        JSONArray notifications = new JSONArray();
+        for (int i = 0; i < visible.size() && i < limit; i++) notifications.put(visible.get(i));
+        JSONObject result = new JSONObject()
                 .put("available", true)
                 .put("accessGranted", true)
                 .put("listenerConnected", activeInstance != null)
                 .put("notifications", notifications)
                 .put("count", notifications.length())
-                .put("totalCount", total)
-                .put("truncated", total > notifications.length())
+                .put("totalCount", visible.size())
+                .put("truncated", visible.size() > notifications.length())
                 .put("toolCallCount", callCount);
+        if (summariesHidden > 0) result.put("groupSummariesHidden", summariesHidden);
+        if (duplicatesHidden > 0) result.put("duplicatesHidden", duplicatesHidden);
+        return result;
+    }
+
+    /** What an Agent needs to triage a notification; notification.get returns every field. */
+    static JSONObject listItem(JSONObject full) throws JSONException {
+        JSONObject item = new JSONObject()
+                .put("key", full.getString("key"))
+                .put("appLabel", full.optString("appLabel"))
+                .put("packageName", full.optString("packageName"))
+                .put("postedAt", TimeText.iso(full.optLong("postTime")))
+                .put("postTime", full.optLong("postTime"))
+                .put("title", full.optString("title"))
+                .put("text", full.optString("text"));
+        String bigText = full.optString("bigText");
+        if (!bigText.isEmpty() && !bigText.equals(full.optString("text"))) item.put("bigText", bigText);
+        if (!full.optString("subText").isEmpty()) item.put("subText", full.optString("subText"));
+        if (full.optInt("actionCount") > 0) item.put("actionCount", full.optInt("actionCount"));
+        if (!full.isNull("category") && !full.optString("category").isEmpty()) item.put("category", full.optString("category"));
+        if (full.optBoolean("ongoing")) item.put("ongoing", true);
+        if (!full.optBoolean("clearable", true)) item.put("clearable", false);
+        return item;
     }
 
     // One snapshot and one Android batch call. Save before changing notifications so a lost
@@ -501,6 +541,7 @@ public final class McpNotificationListenerService extends NotificationListenerSe
                 .put("id", sbn.getId())
                 .put("tag", sbn.getTag() == null ? JSONObject.NULL : sbn.getTag())
                 .put("postTime", sbn.getPostTime())
+                .put("postedAt", TimeText.iso(sbn.getPostTime()))
                 .put("title", title)
                 .put("text", text)
                 .put("bigText", bigText)
