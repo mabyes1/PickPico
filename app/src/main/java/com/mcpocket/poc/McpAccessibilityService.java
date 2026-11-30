@@ -11,7 +11,6 @@ import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.text.TextUtils;
 import android.view.Display;
 import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityEvent;
@@ -82,22 +81,14 @@ public final class McpAccessibilityService extends AccessibilityService {
     }
 
     static boolean hasAccess(Context context) {
-        if (activeInstance != null) {
-            return true;
-        }
-        String expected = context.getPackageName() + "/" + McpAccessibilityService.class.getName();
-        String enabled = Settings.Secure.getString(
-                context.getContentResolver(),
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (TextUtils.isEmpty(enabled)) {
-            return false;
-        }
-        for (String entry : enabled.split(":")) {
-            if (expected.equalsIgnoreCase(entry)) {
-                return true;
-            }
-        }
-        return false;
+        return AccessibilityServiceSetting.isEnabled(context);
+    }
+
+    static boolean disableFromDashboard() {
+        McpAccessibilityService service = activeInstance;
+        if (service == null) return false;
+        service.disableSelf();
+        return true;
     }
 
     static boolean canTakeScreenshot(Context context) {

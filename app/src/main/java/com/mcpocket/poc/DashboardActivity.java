@@ -922,12 +922,13 @@ public final class DashboardActivity extends LocalizedActivity {
 
         accessibilitySwitch = capabilityRow(advancedCard, getString(R.string.ui_accessibility_ui_control), getString(R.string.ui_inspect_and_operate_accessible_ui_elements_in_other_apps), checked -> {
             if (updatingUi) return;
-            if (!McpocketPolicySettings.isHyperModeEnabled(this)) {
+            if (checked && !McpocketPolicySettings.isHyperModeEnabled(this)) {
                 Toast.makeText(this, getString(R.string.ui_turn_on_hyper_mode_first), Toast.LENGTH_LONG).show();
                 refreshStatus();
                 return;
             }
-            showAccessibilitySetupDialog();
+            if (!AccessibilityServiceSetting.setEnabled(this, checked)) showAccessibilitySetupDialog();
+            refreshStatus();
         });
         addDivider(advancedCard);
 
