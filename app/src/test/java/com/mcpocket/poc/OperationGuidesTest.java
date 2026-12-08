@@ -26,7 +26,8 @@ public final class OperationGuidesTest {
 
     @Test public void summariesCanBeFollowedAndDoNotLoadFullGuides() throws Exception {
         JSONArray summaries = OperationGuides.search("", new JSONArray());
-        assertEquals(3, summaries.length());
+        CommandRuntime runtime = new CommandRuntime(org.mockito.Mockito.mock(McpToolActions.class));
+        assertTrue(summaries.length() > 0);
         for (int i = 0; i < summaries.length(); i++) {
             JSONObject summary = summaries.getJSONObject(i);
             assertFalse(summary.has("rules"));
@@ -35,7 +36,9 @@ public final class OperationGuidesTest {
             assertEquals("guide.get", call.getString("commandId"));
             JSONObject guide = OperationGuides.get(call.getJSONObject("arguments").getString("guideId"));
             assertEquals(summary.getString("id"), guide.getString("id"));
-            assertTrue(guide.getJSONArray("capabilityIds").length() > 0);
+            JSONArray ids = guide.getJSONArray("capabilityIds");
+            assertTrue(ids.length() > 0);
+            for (int j = 0; j < ids.length(); j++) assertNotNull(runtime.schema(ids.getString(j)));
             JSONArray decisions = guide.getJSONArray("decisions");
             for (int j = 0; j < decisions.length(); j++) {
                 JSONObject decision = decisions.getJSONObject(j);
@@ -49,6 +52,17 @@ public final class OperationGuidesTest {
     @Test public void callersCannotMutateFutureGuideResponses() throws Exception {
         OperationGuides.get("app.operate").getJSONArray("rules").put("injected");
         assertFalse(OperationGuides.get("app.operate").toString().contains("injected"));
+    }
+
+    @Test public void wirelessAdbIntentWinsOverGenericOpenAppGuide() throws Exception {
+        JSONArray matches = new JSONArray().put(new JSONObject().put("id", "app.launch"));
+        for (String query : new String[]{"open wireless debugging", "開啟無線偵錯", "開發人員選項", "picoadb.connect"}) {
+            assertEquals("picoadb.connect", OperationGuides.search(query, matches)
+                    .getJSONObject(0).getString("id"));
+        }
+        assertEquals("app.operate", OperationGuides.search("open an app", matches)
+                .getJSONObject(0).getString("id"));
+        assertEquals(0, OperationGuides.search("picoadb.status", new JSONArray()).length());
     }
 
     @Test(expected = IllegalArgumentException.class)

@@ -37,32 +37,6 @@ function Resolve-PickPicoSigningKeystore {
     return Join-Path $env:USERPROFILE '.android\debug.keystore'
 }
 
-function Get-KeystoreCertificateSha256 {
-    param([string]$KeystorePath)
-    $temporaryCertificate = Join-Path ([System.IO.Path]::GetTempPath()) ("pickpico-readiness-cert-" + [Guid]::NewGuid().ToString('N') + '.der')
-    try {
-        & $keytool -exportcert -alias androiddebugkey -keystore $KeystorePath -storepass android -file $temporaryCertificate | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Unable to export signing certificate' }
-        $sha = [System.Security.Cryptography.SHA256]::Create()
-        try {
-            return ([BitConverter]::ToString($sha.ComputeHash([System.IO.File]::ReadAllBytes($temporaryCertificate)))).Replace('-', '').ToLowerInvariant()
-        } finally {
-            $sha.Dispose()
-        }
-    } finally {
-        Remove-Item -LiteralPath $temporaryCertificate -Force -ErrorAction SilentlyContinue
-    }
-}
-
-function Get-ApkCertificateSha256 {
-    param([string]$ApkPath)
-    $lines = & $apksigner verify --print-certs $ApkPath
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to verify APK signature' }
-    $match = [regex]::Match(($lines -join "`n"), 'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]{64})')
-    if (-not $match.Success) { throw 'Unable to read APK certificate digest' }
-    return $match.Groups[1].Value.ToLowerInvariant()
-}
-
 try {
     if (-not $SkipBuild) {
         & (Join-Path $PSScriptRoot 'build-debug.ps1')
@@ -74,9 +48,8 @@ try {
 
     $signingKeystore = Resolve-PickPicoSigningKeystore
     Add-Check 'Signing keystore' (Test-Path -LiteralPath $signingKeystore) $signingKeystore
-    $expectedCertificate = Get-KeystoreCertificateSha256 $signingKeystore
-    $apkCertificate = Get-ApkCertificateSha256 $apk
-    Add-Check 'APK signing certificate' ($apkCertificate -eq $expectedCertificate) $apkCertificate
+    & (Join-Path $jdk 'bin\java.exe') --class-path (Join-Path $androidSdk 'build-tools\35.0.0\lib\apksigner.jar') (Join-Path $PSScriptRoot 'VerifyApkSigning.java') $apk $signingKeystore
+    Add-Check 'APK signing certificate' ($LASTEXITCODE -eq 0) 'APK signature and complete certificate match'
 
     $healthUrl = $RelayBaseUrl.TrimEnd('/') + '/health'
     try {

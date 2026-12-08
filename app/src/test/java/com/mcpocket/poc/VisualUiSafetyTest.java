@@ -73,7 +73,7 @@ public final class VisualUiSafetyTest {
         McpToolActions actions = mock(McpToolActions.class, CALLS_REAL_METHODS);
         CommandRuntime runtime = new CommandRuntime(actions);
         JSONObject point = new JSONObject("{action:'long_click',point:{x:45.5,y:120},observationId:'screen-test'}");
-        JSONObject selector = new JSONObject("{action:'click',selector:{text:'Save'}}");
+        JSONObject selector = new JSONObject("{action:'click',selector:{text:'Save'},observationId:'ui-test'}");
         JSONObject input = new JSONObject("{focused:true,textMode:'replace',text:'測試🦊\\n第二行',observationId:'screen-test'}");
         JSONObject swipe = new JSONObject("{swipe:{start:{x:100,y:900},end:{x:100,y:300}},observationId:'screen-test'}");
         runtime.execute("ui.action", point, 1);

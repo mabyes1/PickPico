@@ -123,53 +123,32 @@ PickPico 也能搭配手機架與 BLE 實體按鈕，讓手機成為隨手可用
 
 手機架與實體按鈕為選配，不影響 PickPico 的 MCP 核心功能。
 
-## 系統架構
+## 系統文件
 
-```mermaid
-flowchart LR
-    A[AI Agent / MCP Client]
-    C{連線方式}
-    R[Self-hosted Cloudflare Relay<br/>Worker + Durable Object]
-    P[PickPico Android Node]
-    D[Capability Discovery<br/>& Approval Policy]
-    CORE[Core Capabilities<br/>Camera · Location · Files<br/>Node.js · Share · Calendar]
-    HYPER[Hyper Mode<br/>UI · Screen Capture<br/>Notifications · Home]
-    HUMAN[HUMAN HELP<br/>Text · Choice · Photo · Camera]
-    BLE[Optional BLE Button Pad]
-    U[Human]
-
-    A -->|MCP| C
-    C -->|LAN HTTP + Bearer token| P
-    C -->|Remote MCP URL| R
-    R <-->|WebSocket / request lifecycle| P
-    P --> D
-    D --> CORE
-    D --> HYPER
-    D --> HUMAN
-    BLE --> P
-    HUMAN <--> U
-    P -->|Result / media / task state| A
-```
+- [需求規格](docs/requirements.md) · [系統分析（SA）](docs/system-analysis.md) · [系統設計（SD）](docs/system-design.md)
+- [系統架構圖](docs/system-design.md#系統架構) · [展示頁](docs/index.html)
 
 ### 動態能力探索
 
-執行 `command_run`、建立 `task_create` 任務，或使用直接裝置工具時，`agent` 為必填字串，請填入呼叫模型實際已知的名稱與版本。首頁與 Pico UI 使用此欄位顯示當前模型；單次命令不必先建立任務，也不能省略型號。純能力探索及任務狀態查詢不要求先登記模型。
+`command_run`、`dev`、`task_create` 和直接裝置工具填 `agent`，供手機顯示模型名稱／版本。未知填 `unknown (model not exposed)`。能力探索與任務查詢可直接呼叫。
 
-不知道實際型號時，必須明填 `unknown (model not exposed)`，不可捏造。此欄位是自報的顯示資訊，並非身分驗證。更新 App 後，舊客戶端需要重新取得 MCP 工具結構。
+多步驟工作用 `task_create`，結束用 `task_update(completed/failed/cancelled)`。task 延長解鎖期限；螢幕只在畫面操作執行時保持亮起。單次命令可直接呼叫。
 
-PickPico 提供 18 個常用能力的完整參數，加上 12 個管理／探索入口，共 30 個頂層工具。其餘 38 個能力列在 command_run 的短索引；以 capability_status 精確取得參數與可用狀態，規格未變時可沿用。只有不確定能力時才搜尋，建議用 1–3 個保留動作意圖的英文關鍵詞，例如 calendar list、clipboard write。
+常用能力直接呼叫；其餘看 `command_run` 索引。缺參數用 `capability_status(id)`；找能力用 `capability_search`（中英文皆可）或 `capability_list`。搜尋已回傳 schema 就沿用，工具規格變更後，在 ChatGPT 連接器「重新整理工具」。
 
 ```text
 「看看手機畫面」
        ↓
 直接呼叫 ui_inspect（或需要圖片時 screen_capture）
        ↓
-取得 observationId 與唯一目標
+確認目標 App 與要操作的元件
        ↓
-執行一個畫面操作，再觀察
+ui_perform：手機端等待／捲動尋找／操作一次／讀回結果
        ↓
 依結果繼續工作
 ```
+
+動態頁面優先使用 `ui_perform`：指定 `packageName`、穩定 `selector`、`action`，可加 `maxScrolls`、`timeoutMs` 與 `expect`。手機在現場找目標並操作，無需 observationId；`performed` 表示動作已送出，`verified` 表示預期結果已確認。完整範例見 [手機端 UI 操作](docs/system-design.md#ui-操作與結果確認)。截圖與座標操作仍沿用 `screen_capture` 的 observationId。
 
 目前能力包含相機、麥克風、位置、UI 操作、螢幕擷取、通知、聯絡人、行事曆、分享面板、檔案／照片選取、語音播報、音量、手機喚醒、Node.js 程式執行，以及跨步驟 Agent task 狀態管理等。
 
@@ -183,7 +162,7 @@ PickPico 提供 18 個常用能力的完整參數，加上 12 個管理／探索
 
 手機會主動連上 Relay，因此不需要公開 IP、路由器 port forwarding 或 VPN。
 
-**本專案不提供公共 Relay。** 遠端使用需自行部署，完整 MCP URL 本身具有存取能力，請勿公開分享。
+**本專案不提供公共 Relay。** 遠端使用需自行部署。新版 Relay 使用 OAuth 2.1：首次在手機確認，之後由客戶端自動續期；只有完整 MCP URL 無法取得操作權限。
 
 更多設計細節：
 
@@ -202,7 +181,7 @@ PickPico 提供 18 個常用能力的完整參數，加上 12 個管理／探索
 | 遠端連線 | 手機主動連線、固定能力網址、Wi-Fi／行動網路切換重連 |
 | 更新 | APK 下載、雜湊與簽章驗證、Android 安裝確認 |
 
-目前 Android source 版本：**0.16.76**（`versionCode 113`），支援 Android 8.0 以上的 `arm64-v8a` 裝置。
+Android 8.0+、`arm64-v8a`；版本見 `app/build.gradle`。
 
 ## HUMAN HELP
 
@@ -239,10 +218,10 @@ PickPico 遵守 Android 原生權限與安全機制：
 | Shell | 僅在 PickPico App sandbox 內執行，不具備 root 或 ADB 權限 |
 | HUMAN HELP | 回覆與圖片保存在 App 私有儲存空間 |
 | 本地連線 | 使用 App 顯示的 Bearer token 驗證 |
-| 遠端連線 | 高熵能力網址、Relay secret 與本地 Bearer 分別管理 |
-| App 更新 | 驗證 SHA-256、套件名稱、簽章與版本後交給 Android 安裝 |
+| 遠端連線 | OAuth 驗證客戶端；Relay secret 驗證手機；Local Bearer 保護手機 HTTP 入口 |
+| App 更新 | 驗證 SHA-256、套件名稱、完整簽章憑證與版本後交給 Android 安裝 |
 
-遠端能力網址等同憑證，不應公開分享。
+OAuth token 是憑證，應由客戶端保存。未升級的舊 Relay 仍採能力網址，應當作密鑰保管。
 
 `phone.wake` 只負責喚醒顯示，不解鎖手機，也不代表背景保活或永久常亮；`phone.home` 會嘗試把裝置帶到可操作的 Home 狀態，若 Android 要求安全驗證則回報需要使用者操作。
 
@@ -280,7 +259,7 @@ app\build\outputs\apk\debug\app-debug.apk
 https://relay.pickpico.workers.dev
 ```
 
-通訊、安全設計與自架說明位於 [`docs/remote-transport.md`](docs/remote-transport.md)。
+詳見 [遠端授權與請求轉送](docs/system-design.md#遠端授權與請求轉送) 和 [自架 Relay 與發布更新](docs/system-design.md#自架-relay-與發布更新)。
 
 ## 驗證
 
@@ -312,9 +291,7 @@ PickPico/
 ```
 更多文件：
 
-- [遠端連線指南](docs/remote-access-setup.md)
-- [遠端傳輸與安全設計](docs/remote-transport.md)
-- [產品與能力規格](docs/product-spec-v0.1.md)
+- [連線設定](docs/system-design.md#連線與逾時)
 
 ## 使用技術
 
@@ -353,7 +330,7 @@ PickPico/
 
 > 「看看這支手機現在有哪些能力，再幫我用前鏡頭拍一張照片。」
 
-完整設定流程見 [PickPico 連線指南](docs/remote-access-setup.md)。
+完整設定流程見 [PickPico 連線指南](docs/system-design.md#連線與逾時)。
 
 ### 方式二：從原始碼建置 Android App
 
@@ -408,7 +385,7 @@ npx wrangler deploy --config wrangler.local.jsonc
 5. 將部署後的 HTTPS 基底網址填入 PickPico 的 **Remote Access**。
 6. 等待 App 顯示 `CONNECTED`，再從 Agent 呼叫 `phone.status` / capability tools 驗證完整鏈路。
 
-詳細說明見 [Relay 自行部署文件](relay/README.md)。
+詳細說明見 [Relay 自行部署文件](docs/system-design.md#自架-relay-與發布更新)。
 
 ## 作品展示
 

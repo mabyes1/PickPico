@@ -196,12 +196,15 @@ final class AndroidPersonalDataActions {
                     if (!calendarFilter.isEmpty() && !calendarFilter.equals(calendarId)) {
                         continue;
                     }
+                    boolean allDay = cursor.getInt(4) != 0;
                     events.put(new JSONObject()
                             .put("eventId", String.valueOf(cursor.getLong(0)))
                             .put("title", value(cursor, 1))
+                            .put("start", TimeText.eventTime(cursor.getLong(2), allDay))
+                            .put("end", TimeText.eventTime(cursor.getLong(3), allDay))
                             .put("startEpochMs", cursor.getLong(2))
                             .put("endEpochMs", cursor.getLong(3))
-                            .put("allDay", cursor.getInt(4) != 0)
+                            .put("allDay", allDay)
                             .put("location", value(cursor, 5))
                             .put("calendarId", calendarId)
                             .put("calendarName", value(cursor, 7)));
@@ -210,13 +213,16 @@ final class AndroidPersonalDataActions {
         } catch (SecurityException error) {
             return permissionRejected("calendar", error, callCount);
         }
-        return new JSONObject()
+        JSONObject result = new JSONObject()
                 .put("events", events)
                 .put("count", events.length())
-                .put("calendars", listCalendars(context))
+                .put("range", new JSONObject().put("start", TimeText.iso(begin)).put("end", TimeText.iso(end)))
                 .put("startEpochMs", begin)
                 .put("endEpochMs", end)
                 .put("toolCallCount", callCount);
+        // 30+ calendars (with account names) on every call is noise; ask for them when needed.
+        if (arguments.optBoolean("includeCalendars", false)) result.put("calendars", listCalendars(context));
+        return result;
     }
 
     static JSONObject calendarGet(Context context, JSONObject arguments, long callCount) throws JSONException {
@@ -255,6 +261,8 @@ final class AndroidPersonalDataActions {
                     .put("endEpochMs", cursor.isNull(6) ? JSONObject.NULL : cursor.getLong(6))
                     .put("allDay", cursor.getInt(7) != 0)
                     .put("timezone", value(cursor, 8))
+                    .put("start", cursor.isNull(5) ? JSONObject.NULL : TimeText.eventTime(cursor.getLong(5), cursor.getInt(7) != 0))
+                    .put("end", cursor.isNull(6) ? JSONObject.NULL : TimeText.eventTime(cursor.getLong(6), cursor.getInt(7) != 0))
                     .put("rrule", value(cursor, 9))
                     .put("status", cursor.getInt(10));
             return new JSONObject()

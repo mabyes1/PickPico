@@ -42,39 +42,6 @@ function Resolve-PickPicoSigningKeystore {
     return Join-Path $env:USERPROFILE '.android\debug.keystore'
 }
 
-function Get-KeystoreCertificateSha256 {
-    param([string]$KeystorePath)
-    $temporaryCertificate = Join-Path ([System.IO.Path]::GetTempPath()) ("pickpico-cert-" + [Guid]::NewGuid().ToString('N') + '.der')
-    try {
-        & $keytool -exportcert -alias androiddebugkey -keystore $KeystorePath -storepass android -file $temporaryCertificate | Out-Null
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $temporaryCertificate)) {
-            throw 'Unable to export the PickPico signing certificate.'
-        }
-        $bytes = [System.IO.File]::ReadAllBytes($temporaryCertificate)
-        $digest = [System.Security.Cryptography.SHA256]::Create()
-        try {
-            return ([BitConverter]::ToString($digest.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
-        } finally {
-            $digest.Dispose()
-        }
-    } finally {
-        Remove-Item -LiteralPath $temporaryCertificate -Force -ErrorAction SilentlyContinue
-    }
-}
-
-function Get-ApkCertificateSha256 {
-    param([string]$ApkPath)
-    $lines = & $apksigner verify --print-certs $ApkPath
-    if ($LASTEXITCODE -ne 0) {
-        throw 'apksigner could not verify the PickPico APK.'
-    }
-    $match = [regex]::Match(($lines -join "`n"), 'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]{64})')
-    if (-not $match.Success) {
-        throw 'Unable to read the APK signing certificate SHA-256 digest.'
-    }
-    return $match.Groups[1].Value.ToLowerInvariant()
-}
-
 if (-not $SkipBuild) {
     & (Join-Path $PSScriptRoot 'build-debug.ps1')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -94,11 +61,8 @@ $signingKeystore = Resolve-PickPicoSigningKeystore
 if (-not (Test-Path -LiteralPath $signingKeystore)) {
     throw "PickPico signing keystore not found: $signingKeystore"
 }
-$expectedCertificateSha256 = Get-KeystoreCertificateSha256 $signingKeystore
-$apkCertificateSha256 = Get-ApkCertificateSha256 $apk
-if ($apkCertificateSha256 -ne $expectedCertificateSha256) {
-    throw "Refusing to publish PickPico: APK signing certificate $apkCertificateSha256 does not match expected certificate $expectedCertificateSha256. Rebuild with scripts/build-debug.ps1 in a compatible signing context."
-}
+& (Join-Path $jdk 'bin\java.exe') --class-path (Join-Path $androidSdk 'build-tools\35.0.0\lib\apksigner.jar') (Join-Path $PSScriptRoot 'VerifyApkSigning.java') $apk $signingKeystore
+if ($LASTEXITCODE -ne 0) { throw 'APK signature or signing certificate verification failed.' }
 
 $gradleText = Get-Content -LiteralPath $gradle -Raw
 $versionNameMatch = [regex]::Match($gradleText, "versionName\s+'([^']+)'")

@@ -1,10 +1,6 @@
 package com.mcpocket.poc;
 
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -15,7 +11,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 
-import androidx.core.content.FileProvider;
 
 import org.json.JSONObject;
 
@@ -38,8 +33,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class SelfUpdateManager {
     private static final long MAX_APK_BYTES = 250L * 1024L * 1024L;
     private static final long MAX_MANIFEST_BYTES = 256L * 1024L;
-    private static final String UPDATE_CHANNEL_ID = "mcpocket_self_update";
-    private static final int UPDATE_NOTIFICATION_ID = 8768;
     private static final AtomicBoolean ACTIVE = new AtomicBoolean(false);
     private static Intent pendingConfirmationIntent;
 
@@ -48,13 +41,20 @@ final class SelfUpdateManager {
 
     static JSONObject status(Context context, long callCount) {
         JSONObject state = SelfUpdateState.read(context);
+        PackageInfo current = currentPackage(context);
+        long currentVersionCode = current == null ? -1L : versionCode(current);
+        long candidateVersionCode = state.optLong("candidateVersionCode", -1L);
+        long lastUpdateTime = current == null ? 0L : current.lastUpdateTime;
+        if (state.optBoolean("running") && state.has("sessionId") && candidateVersionCode > currentVersionCode
+                && context.getPackageManager().getPackageInstaller().getSessionInfo(state.optInt("sessionId")) != null)
+            ACTIVE.set(true);
         if (state.optBoolean("running", false)
                 && !ACTIVE.get()
-                && isInFlightState(state)) {
+                && isInFlightState(state) && !shouldMarkInstalled(state, currentVersionCode, candidateVersionCode, lastUpdateTime)) {
             SelfUpdateState.put(state, "status", "failed");
             SelfUpdateState.put(state, "running", false);
             SelfUpdateState.put(state, "interrupted", true);
-            SelfUpdateState.put(state, "error", "The previous update was interrupted. PickPico will retry automatically.");
+            SelfUpdateState.put(state, "error", "Update interrupted; call app.update_latest to resume.");
             SelfUpdateState.put(state, "completedAt", Instant.now().toString());
             File interruptedCandidate = SelfUpdateState.candidateFile(context);
             if (interruptedCandidate.isFile()) {
@@ -62,10 +62,7 @@ final class SelfUpdateManager {
             }
             SelfUpdateState.write(context, state);
         }
-        PackageInfo current = currentPackage(context);
-        long currentVersionCode = current == null ? -1L : versionCode(current);
-        long candidateVersionCode = state.optLong("candidateVersionCode", -1L);
-        if (shouldMarkInstalled(state, currentVersionCode, candidateVersionCode)) {
+        if (shouldMarkInstalled(state, currentVersionCode, candidateVersionCode, lastUpdateTime)) {
             SelfUpdateState.put(state, "status", "installed");
             SelfUpdateState.put(state, "running", false);
             SelfUpdateState.put(state, "completedAt", Instant.now().toString());
@@ -76,6 +73,7 @@ final class SelfUpdateManager {
             }
             SelfUpdateState.write(context, state);
         }
+        if ("installed".equals(state.optString("status"))) { state.remove("message"); state.remove("error"); state.remove("interrupted"); state.remove("confirmationNotification"); }
         SelfUpdateState.put(state, "active", ACTIVE.get());
         SelfUpdateState.put(state, "canRequestPackageInstalls", canRequestPackageInstalls(context));
         SelfUpdateState.put(state, "currentVersionName", current == null ? "unknown" : current.versionName);
@@ -86,35 +84,18 @@ final class SelfUpdateManager {
 
     static JSONObject start(Context context, JSONObject arguments, long callCount) {
         String url = arguments.optString("url", "").trim();
+        // Optional for direct installs: the full signing certificate already proves origin.
+        // The update channel always supplies it, so a published APK is pinned byte-for-byte.
         String expectedSha256 = arguments.optString("sha256", "").trim().toLowerCase(Locale.ROOT);
         boolean allowSameVersion = arguments.optBoolean("allowSameVersion", false);
 
         if (!isAllowedUrl(url)) {
             throw new CommandRuntime.CommandInputException("app.update url must use http:// or https://");
         }
-        if (!expectedSha256.matches("[0-9a-f]{64}")) {
-            throw new CommandRuntime.CommandInputException("app.update sha256 must be exactly 64 hexadecimal characters");
+        if (!expectedSha256.isEmpty() && !expectedSha256.matches("[0-9a-f]{64}")) {
+            throw new CommandRuntime.CommandInputException("app.update sha256 must be exactly 64 hexadecimal characters when supplied");
         }
-        if (ACTIVE.get()) {
-            JSONObject current = status(context, callCount);
-            SelfUpdateState.put(current, "started", false);
-            SelfUpdateState.put(current, "alreadyRunning", true);
-            return current;
-        }
-
-        if (!canRequestPackageInstalls(context)) {
-            JSONObject setup = SelfUpdateState.json("requires_setup", false);
-            SelfUpdateState.put(setup, "requiresSetup", true);
-            SelfUpdateState.put(setup, "setupAction", "allow_install_unknown_apps");
-            SelfUpdateState.put(setup, "url", url);
-            SelfUpdateState.put(setup, "expectedSha256", expectedSha256);
-            SelfUpdateState.put(setup, "updatedAt", Instant.now().toString());
-            SelfUpdateState.write(context, setup);
-            launchInstallSourceSettings(context);
-            SelfUpdateState.put(setup, "toolCallCount", callCount);
-            return setup;
-        }
-
+        status(context, callCount);
         if (!ACTIVE.compareAndSet(false, true)) {
             JSONObject current = status(context, callCount);
             SelfUpdateState.put(current, "started", false);
@@ -131,7 +112,7 @@ final class SelfUpdateManager {
         SelfUpdateState.put(state, "started", true);
         SelfUpdateState.put(state, "alreadyRunning", false);
         SelfUpdateState.put(state, "url", url);
-        SelfUpdateState.put(state, "expectedSha256", expectedSha256);
+        if (!expectedSha256.isEmpty()) SelfUpdateState.put(state, "expectedSha256", expectedSha256);
         SelfUpdateState.put(state, "bytesDownloaded", 0L);
         SelfUpdateState.put(state, "startedAt", Instant.now().toString());
         copyIfPresent(arguments, state, "channel");
@@ -226,34 +207,12 @@ final class SelfUpdateManager {
             return setup;
         }
 
-        ACTIVE.set(true);
-
         try {
-            JSONObject verified = verifyCandidate(context, candidate, false);
-            Intent installIntent = buildInstallIntent(context, candidate);
-            setPendingConfirmationIntent(installIntent);
-            JSONObject state = SelfUpdateState.read(context);
-            SelfUpdateState.put(state, "status", "pending_user_action");
-            SelfUpdateState.put(state, "running", false);
-            SelfUpdateState.put(state, "startedByUser", true);
-            SelfUpdateState.put(state, "message", "Android confirmation required");
-            SelfUpdateState.put(state, "candidateVersionName", verified.optString("candidateVersionName", ""));
-            SelfUpdateState.put(state, "candidateVersionCode", verified.optLong("candidateVersionCode", -1L));
-            SelfUpdateState.put(state, "updatedAt", Instant.now().toString());
-            SelfUpdateState.write(context, state);
-            context.startActivity(installIntent);
-            ACTIVE.set(false);
-            return state;
-        } catch (Throwable error) {
-            JSONObject failed = SelfUpdateState.read(context);
-            SelfUpdateState.put(failed, "status", "failed");
-            SelfUpdateState.put(failed, "running", false);
-            SelfUpdateState.put(failed, "error", error.getClass().getSimpleName() + ": " + error.getMessage());
-            SelfUpdateState.put(failed, "completedAt", Instant.now().toString());
-            SelfUpdateState.write(context, failed);
-            ACTIVE.set(false);
-            return failed;
-        }
+            Intent confirmation = takePendingConfirmationIntent();
+            if (confirmation != null) context.startActivity(confirmation);
+            else { verifyCandidate(context, candidate, false); installVerified(context, candidate); }
+            return status(context, 0);
+        } catch (Exception error) { throw new IllegalStateException("Update install failed", error); }
     }
 
     static boolean hasInstallableCandidate(Context context) {
@@ -286,31 +245,23 @@ final class SelfUpdateManager {
         try {
             File candidate = SelfUpdateState.candidateFile(context);
             String actualSha256 = download(context, url, candidate);
-            if (!actualSha256.equals(expectedSha256)) {
+            if (!expectedSha256.isEmpty() && !actualSha256.equals(expectedSha256)) {
                 throw new IllegalStateException(
                         "APK SHA-256 mismatch: expected " + expectedSha256 + " but got " + actualSha256);
             }
 
             JSONObject verified = verifyCandidate(context, candidate, allowSameVersion);
             SelfUpdateState.put(verified, "status", "staging");
+            SelfUpdateState.put(verified, "installRequestedAtMs", System.currentTimeMillis());
             SelfUpdateState.put(verified, "running", true);
             SelfUpdateState.put(verified, "url", url);
             SelfUpdateState.put(verified, "sha256", actualSha256);
+            SelfUpdateState.put(verified, "sha256Verified", !expectedSha256.isEmpty());
             SelfUpdateState.put(verified, "bytesDownloaded", candidate.length());
             SelfUpdateState.put(verified, "updatedAt", Instant.now().toString());
             SelfUpdateState.write(context, verified);
 
-            Intent installIntent = buildInstallIntent(context, candidate);
-            setPendingConfirmationIntent(installIntent);
-            JSONObject ready = SelfUpdateState.read(context);
-            SelfUpdateState.put(ready, "status", "pending_user_action");
-            SelfUpdateState.put(ready, "running", false);
-            SelfUpdateState.put(ready, "message", "APK verified. Tap the PickPico update notification to install.");
-            SelfUpdateState.put(ready, "confirmationNotification", true);
-            SelfUpdateState.put(ready, "updatedAt", Instant.now().toString());
-            SelfUpdateState.write(context, ready);
-            showInstallNotification(context, installIntent);
-            ACTIVE.set(false);
+            installVerified(context, candidate);
         } catch (Throwable error) {
             JSONObject failed = SelfUpdateState.read(context);
             SelfUpdateState.put(failed, "status", "failed");
@@ -323,6 +274,82 @@ final class SelfUpdateManager {
             SelfUpdateState.write(context, failed);
             ACTIVE.set(false);
         }
+    }
+
+    /** One way to hand a verified APK to Android; returns false when this path is not set up. */
+    interface InstallPath {
+        boolean install(Context context, File candidate) throws Exception;
+    }
+
+    static void installVerified(Context context, File candidate) throws Exception {
+        installVerified(context, candidate, SelfUpdateManager::installWithPairedAdb, SelfUpdateManager::installWithSession);
+    }
+
+    /**
+     * Paired ADB installs without a confirmation tap, but it depends on Wireless Debugging,
+     * which Android can revoke or block per network. When it fails, the Android installer
+     * session still completes the update; the ADB failure is kept for diagnosis.
+     */
+    static void installVerified(Context context, File candidate, InstallPath pairedAdb, InstallPath session) throws Exception {
+        try {
+            if (pairedAdb.install(context, candidate)) return;
+        } catch (Exception error) {
+            String message = String.valueOf(error.getMessage());
+            JSONObject state = SelfUpdateState.read(context);
+            SelfUpdateState.put(state, "pairedAdbError", message.length() > 300 ? message.substring(0, 300) + "…" : message);
+            SelfUpdateState.write(context, state);
+        }
+        session.install(context, candidate);
+    }
+
+    private static boolean installWithPairedAdb(Context context, File candidate) throws Exception {
+        PicoAdbManager adb = PicoAdbManager.get(context);
+        JSONObject connection = adb.status();
+        if (!connection.optBoolean("paired") || !DeveloperOptionsControl.hasPermission(context)
+                || !(connection.optBoolean("connected") || adb.isAutoReconnectEnabled())) {
+            return false;
+        }
+        JSONObject state = SelfUpdateState.read(context);
+        SelfUpdateState.put(state, "debuggingBeforeUpdate", DeveloperOptionsControl.status(context));
+        SelfUpdateState.put(state, "status", "installing"); SelfUpdateState.put(state, "running", true);
+        SelfUpdateState.put(state, "installMode", "paired_adb"); SelfUpdateState.write(context, state); ACTIVE.set(true);
+        try {
+            DeveloperOptionsControl.setEnabled(context, true);
+            JSONObject result = adb.execute(new JSONObject().put("args", new org.json.JSONArray()
+                    .put("install").put("-r").put(candidate.getCanonicalPath())).put("timeoutMs", 30000), false, 0);
+            if (!result.optBoolean("success")) throw new IllegalStateException(result.toString());
+            return true;
+        } catch (Exception error) { ACTIVE.set(false); restoreDebugging(context); throw error; }
+    }
+
+    private static boolean installWithSession(Context context, File candidate) throws Exception {
+        PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(context.getPackageName()); params.setSize(candidate.length());
+        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        int id = installer.createSession(params);
+        try (PackageInstaller.Session session = installer.openSession(id)) {
+            try (InputStream input = new FileInputStream(candidate); OutputStream output = session.openWrite("base.apk", 0, candidate.length())) {
+                byte[] buffer = new byte[65536]; int read;
+                while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+                session.fsync(output);
+            }
+            JSONObject state = SelfUpdateState.read(context);
+            SelfUpdateState.put(state, "status", "installing"); SelfUpdateState.put(state, "running", true);
+            SelfUpdateState.put(state, "installMode", "android_session"); SelfUpdateState.put(state, "sessionId", id);
+            SelfUpdateState.write(context, state); ACTIVE.set(true);
+            Intent callback = new Intent(context, SelfUpdateInstallReceiver.class).putExtra("sessionId", id);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+            session.commit(PendingIntent.getBroadcast(context, id, callback, flags).getIntentSender());
+            return true;
+        } catch (Exception error) { ACTIVE.set(false); installer.abandonSession(id); throw error; }
+    }
+
+    static void restoreDebugging(Context context) {
+        JSONObject state = SelfUpdateState.read(context), before = state.optJSONObject("debuggingBeforeUpdate");
+        if (before == null) return;
+        DeveloperOptionsControl.restore(context, before);
+        state.remove("debuggingBeforeUpdate"); SelfUpdateState.write(context, state);
     }
 
     private static String download(Context context, String url, File target) throws Exception {
@@ -380,6 +407,7 @@ final class SelfUpdateManager {
             connection.disconnect();
         }
 
+        if (declaredLength >= 0 && total != declaredLength) throw new IllegalStateException("Update download incomplete");
         return toHex(digest.digest());
     }
 
@@ -443,7 +471,7 @@ final class SelfUpdateManager {
         }
     }
 
-    private static void validateManifest(JSONObject manifest) {
+    static void validateManifest(JSONObject manifest) {
         long versionCode = manifest.optLong("versionCode", -1L);
         String versionName = manifest.optString("versionName", "").trim();
         String apkUrl = manifest.optString("apkUrl", "").trim();
@@ -457,12 +485,13 @@ final class SelfUpdateManager {
         if (!isAllowedUrl(apkUrl)) {
             throw new CommandRuntime.CommandInputException("Update manifest apkUrl must use http:// or https://");
         }
+        // Published by scripts/publish-update.ps1; 0.17.46 and older clients also require it.
         if (!sha256.matches("[0-9a-f]{64}")) {
             throw new CommandRuntime.CommandInputException("Update manifest sha256 must be exactly 64 hexadecimal characters");
         }
     }
 
-    private static JSONObject verifyCandidate(
+    static JSONObject verifyCandidate(
             Context context,
             File candidate,
             boolean allowSameVersion) throws Exception {
@@ -493,8 +522,8 @@ final class SelfUpdateManager {
                             + " is not newer than installed versionCode " + currentVersionCode);
         }
 
-        Set<String> currentCertificates = signingCertificateDigests(currentInfo);
-        Set<String> candidateCertificates = signingCertificateDigests(candidateInfo);
+        Set<String> currentCertificates = signingCertificates(currentInfo);
+        Set<String> candidateCertificates = signingCertificates(candidateInfo);
         if (currentCertificates.isEmpty() || !currentCertificates.equals(candidateCertificates)) {
             throw new IllegalStateException("APK signing certificate does not match installed PickPico");
         }
@@ -505,49 +534,8 @@ final class SelfUpdateManager {
         SelfUpdateState.put(verified, "currentVersionCode", currentVersionCode);
         SelfUpdateState.put(verified, "candidateVersionName", candidateInfo.versionName);
         SelfUpdateState.put(verified, "candidateVersionCode", candidateVersionCode);
-        SelfUpdateState.put(verified, "signingCertificateSha256", candidateCertificates.iterator().next());
+        SelfUpdateState.put(verified, "signingCertificateMatches", true);
         return verified;
-    }
-
-    private static Intent buildInstallIntent(Context context, File candidate) {
-        Uri uri = FileProvider.getUriForFile(
-                context,
-                context.getPackageName() + ".files",
-                candidate);
-        Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE)
-                .setData(uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        install.setClipData(ClipData.newRawUri(candidate.getName(), uri));
-        return install;
-    }
-
-    private static void showInstallNotification(Context context, Intent installIntent) {
-        NotificationManager manager =
-                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        NotificationChannel channel = new NotificationChannel(
-                UPDATE_CHANNEL_ID,
-                "PickPico updates",
-                NotificationManager.IMPORTANCE_HIGH);
-        manager.createNotificationChannel(channel);
-
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        PendingIntent contentIntent = PendingIntent.getActivity(
-                context,
-                UPDATE_NOTIFICATION_ID,
-                installIntent,
-                flags);
-
-        Notification notification = new Notification.Builder(context, UPDATE_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("PickPico update ready")
-                .setContentText("Tap to install the verified update")
-                .setContentIntent(contentIntent)
-                .setAutoCancel(true)
-                .build();
-        manager.notify(UPDATE_NOTIFICATION_ID, notification);
     }
 
     private static boolean canRequestPackageInstalls(Context context) {
@@ -584,7 +572,7 @@ final class SelfUpdateManager {
         return info.versionCode;
     }
 
-    private static Set<String> signingCertificateDigests(PackageInfo info) throws Exception {
+    private static Set<String> signingCertificates(PackageInfo info) {
         Set<String> digests = new HashSet<>();
         Signature[] signatures;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.signingInfo != null) {
@@ -598,8 +586,7 @@ final class SelfUpdateManager {
             return digests;
         }
         for (Signature signature : signatures) {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            digests.add(toHex(digest.digest(signature.toByteArray())));
+            digests.add(signature.toCharsString());
         }
         return digests;
     }
@@ -610,13 +597,22 @@ final class SelfUpdateManager {
 
     static boolean isInFlightState(JSONObject state) {
         String status = state == null ? "" : state.optString("status", "");
-        return "downloading".equals(status) || "staging".equals(status);
+        return "downloading".equals(status) || "staging".equals(status) || "installing".equals(status);
     }
 
     static boolean shouldMarkInstalled(JSONObject state, long currentVersionCode, long candidateVersionCode) {
-        return candidateVersionCode > 0L
-                && currentVersionCode >= candidateVersionCode
-                && !"installed".equals(state == null ? "" : state.optString("status", ""));
+        return shouldMarkInstalled(state, currentVersionCode, candidateVersionCode, Long.MAX_VALUE);
+    }
+
+    /**
+     * A newer installed version means the update landed. The same version (a development
+     * reinstall) only counts once Android replaced the package after this install was requested.
+     */
+    static boolean shouldMarkInstalled(JSONObject state, long currentVersionCode, long candidateVersionCode, long lastUpdateTime) {
+        if (candidateVersionCode <= 0L || "installed".equals(state == null ? "" : state.optString("status", ""))) return false;
+        if (currentVersionCode != candidateVersionCode) return currentVersionCode > candidateVersionCode;
+        long requested = state == null ? 0L : state.optLong("installRequestedAtMs", 0L);
+        return requested <= 0L || lastUpdateTime >= requested;
     }
 
     private static void copyIfPresent(JSONObject source, JSONObject target, String key) {

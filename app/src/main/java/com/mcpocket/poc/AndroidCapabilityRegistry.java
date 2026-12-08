@@ -35,6 +35,56 @@ final class AndroidCapabilityRegistry {
                     .put("reason", "Hyper Mode is off");
         }
 
+        if ("phone.unlock".equals(commandId)) {
+            return result.put("available", true).put("state", "available")
+                    .put("temporaryUnlock", AgentUnlockControl.get(context).status());
+        }
+
+        if (commandId.startsWith("picoadb.")) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                return result
+                        .put("supported", false)
+                        .put("available", false)
+                        .put("state", "unsupported")
+                        .put("reason", "Wireless Debugging requires Android 11 or later");
+            }
+            JSONObject picoAdb = PicoAdbManager.get(context).status();
+            boolean engineReady = picoAdb.optJSONObject("engine") != null
+                    && picoAdb.optJSONObject("engine").optBoolean("enginePresent", false);
+            result.put("picoAdb", picoAdb);
+            if ("picoadb.set_enabled".equals(commandId)) {
+                return setupState(result, DeveloperOptionsControl.hasPermission(context),
+                        "write_secure_settings", "Run picoadb.authorize_control once while ADB is enabled")
+                        .put("systemControl", DeveloperOptionsControl.status(context));
+            }
+            if ("picoadb.authorize_control".equals(commandId)) {
+                return setupState(result, DeveloperOptionsControl.hasPermission(context)
+                        || engineReady && picoAdb.optBoolean("paired"),
+                        "wireless_debugging_pairing", "Enable and pair Wireless Debugging for one-time authorization");
+            }
+            if ("picoadb.status".equals(commandId)) {
+                return result
+                        .put("available", true)
+                        .put("state", "available");
+            }
+            if ("picoadb.discover".equals(commandId)) {
+                return setupState(
+                        result,
+                        engineReady,
+                        "picoadb_engine",
+                        "PicoADB engine is unavailable");
+            }
+            if ("picoadb.battery_diagnostics".equals(commandId)
+                    || "picoadb.shell".equals(commandId) || "picoadb.exec".equals(commandId)) {
+                return setupState(
+                        result,
+                        engineReady && picoAdb.optBoolean("paired", false),
+                        "wireless_debugging_pairing",
+                        "Pair PickPico with Android Wireless Debugging first")
+                        .put("userInteractionRequired", !picoAdb.optBoolean("paired", false));
+            }
+        }
+
         if ("camera.capture".equals(commandId)) {
             return mediaCapabilityState(
                     context,
@@ -84,30 +134,14 @@ final class AndroidCapabilityRegistry {
                     || hasPermission(context, Manifest.permission.POST_NOTIFICATIONS);
             return setupState(result, granted, "notification_permission", "Notification permission is not granted");
         }
-        if ("notification.list".equals(commandId)
-                || "notification.get".equals(commandId)
-                || "notification.dismiss".equals(commandId)
-                || "notification.actions".equals(commandId)
-                || "notification.invoke_action".equals(commandId)
-                || "notification.reply".equals(commandId)) {
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(commandId);
+        String category = spec == null ? "" : spec.category;
+        if ("notification".equals(category)) {
             return setupState(
                     result,
                     McpNotificationListenerService.hasAccess(context),
                     "notification_listener",
                     "Android Notification Listener access is not enabled");
-        }
-        if ("ui.inspect".equals(commandId)
-                || "ui.action".equals(commandId)
-                || "ui.type".equals(commandId)
-                || "ui.scroll".equals(commandId)) {
-            result.put("coordinateGesturesSupported", "ui.action".equals(commandId) || "ui.scroll".equals(commandId));
-            if ("ui.type".equals(commandId)) result.put("focusedInputSupported", Build.VERSION.SDK_INT >= 33)
-                    .put("focusedInputRequirement", "Android 13+, active input connection; see screen.capture focusedInput after focusing the field");
-            return setupState(
-                    result,
-                    McpAccessibilityService.hasAccess(context),
-                    "accessibility_service",
-                    "PickPico Accessibility Service is not enabled");
         }
         if ("screen.capture".equals(commandId)) {
             boolean accessibilityCapture = McpAccessibilityService.canTakeScreenshot(context);
@@ -124,11 +158,29 @@ final class AndroidCapabilityRegistry {
                     "accessibility_or_media_projection",
                     "Enable PickPico Accessibility for on-demand screenshots, or start a user-authorized MediaProjection session");
         }
+        // Every other UI capability acts through the accessibility service.
+        if ("ui".equals(category)) {
+            result.put("coordinateGesturesSupported", "ui.action".equals(commandId) || "ui.scroll".equals(commandId));
+            if ("ui.type".equals(commandId)) result.put("focusedInputSupported", Build.VERSION.SDK_INT >= 33)
+                    .put("focusedInputRequirement", "Android 13+, active input connection; see screen.capture focusedInput after focusing the field");
+            return setupState(
+                    result,
+                    McpAccessibilityService.hasAccess(context),
+                    "accessibility_service",
+                    "PickPico Accessibility Service is not enabled");
+        }
         if ("phone.lock".equals(commandId)) {
             DevicePolicyManager manager = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
             ComponentName receiver = new ComponentName(context, McpDeviceAdminReceiver.class);
             boolean granted = manager != null && manager.isAdminActive(receiver);
             return setupState(result, granted, "device_admin", "PickPico is not an active Device Admin");
+        }
+        if ("phone.extend_unlock".equals(commandId)) {
+            return setupState(
+                    result,
+                    ExtendUnlockControl.hasPermission(context),
+                    "write_secure_settings",
+                    "Run picoadb.authorize_control once while ADB is enabled");
         }
 
         return result
@@ -145,19 +197,8 @@ final class AndroidCapabilityRegistry {
     }
 
     static boolean isHyperCommand(String commandId) {
-        return "phone.lock".equals(commandId)
-                || "phone.home".equals(commandId)
-                || "notification.list".equals(commandId)
-                || "notification.get".equals(commandId)
-                || "notification.dismiss".equals(commandId)
-                || "notification.actions".equals(commandId)
-                || "notification.invoke_action".equals(commandId)
-                || "notification.reply".equals(commandId)
-                || "ui.inspect".equals(commandId)
-                || "ui.action".equals(commandId)
-                || "ui.type".equals(commandId)
-                || "ui.scroll".equals(commandId)
-                || "screen.capture".equals(commandId);
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(commandId);
+        return spec != null && spec.hyper;
     }
 
     private static JSONObject permissionState(

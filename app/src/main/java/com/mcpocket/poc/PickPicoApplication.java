@@ -20,6 +20,7 @@ public final class PickPicoApplication extends Application implements Applicatio
         processStartedElapsed = SystemClock.elapsedRealtime();
         processStartedAt = Instant.now().toString();
         registerActivityLifecycleCallbacks(this);
+        RelayPush.initialize(this);
     }
 
     static boolean isAppInForeground() {

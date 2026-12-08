@@ -19,6 +19,7 @@ public final class NodeRestoreReceiver extends BroadcastReceiver {
             return;
         }
 
+        SelfUpdateManager.restoreDebugging(context);
         SharedPreferences prefs = context.getSharedPreferences(McpNodeService.PREFS, Context.MODE_PRIVATE);
         boolean desiredRunning = prefs.getBoolean(McpNodeService.KEY_DESIRED_RUNNING, false);
         String token = prefs.getString(McpNodeService.KEY_TOKEN, "");

@@ -4,89 +4,19 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-/** Small vocabulary shared by top-level discovery and deterministic fallback search. */
+/** Tool names and labels from CapabilityCatalog, plus deterministic intent routing for search. */
 final class CapabilityIndex {
-    static final Set<String> DIRECT = new LinkedHashSet<>(Arrays.asList(
-            "phone.status", "phone.wake", "phone.home", "camera.capture", "phone.speak",
-            "human.help", "human.help.status", "notification.list", "notification.reply",
-            "ui.inspect", "ui.action", "ui.type", "ui.scroll", "screen.capture",
-            "app.list", "app.launch", "url.open", "location.get"));
+    /** Capabilities published as their own MCP tools; see CapabilityCatalog. */
+    static final Set<String> DIRECT = CapabilityCatalog.DIRECT;
+
     static String tool(String id) {
-        if (DIRECT.contains(id)) return id.replace('.', '_');
-        switch (id) {
-            case "dev": return "dev";
-            case "node.info": return "server_info";
-            case "capability.list": return "capability_list";
-            case "capability.status": return "capability_status";
-            case "policy.status": return "policy_status";
-            default: return "command_run";
-        }
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(id);
+        return spec == null ? "command_run" : spec.tool;
     }
+
     static String label(String id) {
-        switch (id) {
-            case "guide.get": return "Read an operation guide";
-            case "node.info": return "Device and connection information";
-            case "phone.status": return "Battery, network and storage";
-            case "capability.list": return "All capability names and availability";
-            case "capability.status": return "Exact input schema and availability";
-            case "policy.status": return "Local approval policy";
-            case "phone.ring": return "Start or stop a find-phone ring";
-            case "phone.lock": return "Lock the screen";
-            case "phone.wake": return "Wake display; does not unlock or navigate";
-            case "phone.home": return "Wake, request system unlock, then go Home";
-            case "camera.capture": return "Take a camera photo, not a screenshot";
-            case "phone.notify": return "Post a phone notification";
-            case "phone.speak": return "Speak text aloud";
-            case "audio.status": return "Read media, ring, alarm and notification volume";
-            case "audio.set": return "Set one audio stream volume percentage";
-            case "microphone.record": return "Record a short microphone clip";
-            case "human.help": return "Ask the nearby human for one step";
-            case "human.help.status": return "Read a human-help response by requestId";
-            case "notification.list": return "List active notifications";
-            case "notification.get": return "Read one notification by key";
-            case "notification.dismiss": return "Clear one notification, or batch-clear all with a saved digest";
-            case "notification.actions": return "Read notification buttons and reply options";
-            case "notification.invoke_action": return "Invoke a discovered notification button";
-            case "notification.reply": return "Send a reply via a notification";
-            case "ui.inspect": return "Read the current UI and observationId";
-            case "ui.action": return "Click/long-press a UI target or screenshot point; back/home/recents";
-            case "ui.type": return "Type via a UI selector or the focused input connection";
-            case "ui.scroll": return "Scroll a UI container or swipe between screenshot points";
-            case "screen.capture": return "Take a screen image";
-            case "app.list": return "Find installed apps and package names";
-            case "app.launch": return "Open an installed app by package name";
-            case "url.open": return "Open a URL or supported app link";
-            case "location.get": return "Read current location and accuracy";
-            case "clipboard.get": return "Read clipboard text";
-            case "clipboard.set": return "Replace clipboard text";
-            case "contacts.search": return "Find contacts by name";
-            case "contacts.get": return "Read contact details by discovered id";
-            case "calendar.list": return "Read calendar events in a time range";
-            case "calendar.get": return "Read an event by eventId";
-            case "calendar.create": return "Create a calendar event";
-            case "calendar.update": return "Edit an event by eventId";
-            case "calendar.delete": return "Delete an event by eventId";
-            case "file.pick": return "Ask the human to select files";
-            case "media.pick": return "Ask the human to select photos or videos";
-            case "share.send": return "Open share sheet; human selects destination";
-            case "workspace.info": return "Phone workspace and installed runtimes";
-            case "workspace.list": return "List phone workspace files";
-            case "workspace.read": return "Read a chunk of a workspace text file";
-            case "workspace.write": return "Write or append workspace text";
-            case "node.start": return "Start a workspace Node.js program";
-            case "dev": return "Develop projects: install packages, run jobs, logs, snapshots and public tunnels";
-            case "node.status": return "Read Node.js program state";
-            case "node.stop": return "Stop the Node.js program";
-            case "app.update": return "Install PickPico from verified APK URL and hash";
-            case "app.update_check": return "Check for a PickPico update";
-            case "app.update_latest": return "Install latest PickPico update";
-            case "app.update_status": return "Read PickPico installation progress";
-            case "process.run": return "Run a predefined diagnostic";
-            case "process.exec": return "Run a phone shell command";
-            case "process.output": return "Read process output using offsets";
-            case "process.stop": return "Stop a process session";
-            default: return id;
-        }
+        CapabilityCatalog.Spec spec = CapabilityCatalog.find(id);
+        return spec == null ? id : spec.label;
     }
 
     /** Prefer explicit task intent; no substring matching for English words. */
@@ -97,7 +27,23 @@ final class CapabilityIndex {
         boolean create = has(q, "create add new 新增 建立 添加");
         boolean edit = has(q, "update edit write set change replace lower decrease raise increase 調整 调整 調低 调低 調高 修改 設定 设置 寫入 写入 貼上");
         boolean open = has(q, "open launch 開啟 打開 打开 開");
-        if (has(q, "battery 電量 电量 剩多少電 剩多少电")) return ids("phone.status");
+        if (has(q, "battery 電量 电量 剩多少電 剩多少电")) {
+            if (has(q, "diagnostic diagnostics batterystats wakelock doze 耗電 診斷 诊断 待機 待机 喚醒 唤醒")) {
+                return ids("picoadb.battery_diagnostics", "phone.status");
+            }
+            return ids("phone.status");
+        }
+        if (has(q, "developer development 開發者 開發人員 wireless debugging adb picoadb 無線偵錯 无线调试") ) {
+            if (has(q, "authorize grant 授權 授权")) return ids("picoadb.authorize_control", "picoadb.status");
+            if (has(q, "toggle enable disable control 開關 開啟 關閉")) return ids("picoadb.set_enabled", "picoadb.status");
+            if (has(q, "push pull install apk 傳檔 传文件 安裝 安装")) return ids("picoadb.exec");
+            if (has(q, "shell command exec 指令 命令")) return ids("picoadb.shell", "picoadb.exec");
+            if (has(q, "scan discover pairing connect 掃描 搜尋 搜索 配對 配对 連線 连接")) {
+                return ids("picoadb.discover", "picoadb.status");
+            }
+            return ids("picoadb.status");
+        }
+        if (has(q, "extend unlock 延長解鎖 延遲鎖定 保持解鎖")) return ids("phone.extend_unlock");
         if (has(q, "volume audio 音量 音效")) return ids(edit ? "audio.set" : "audio.status");
         if (has(q, "calendar agenda schedule event events 行事曆 日曆 日历 行程")) {
             if (remove) return ids("calendar.delete");

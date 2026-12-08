@@ -11,7 +11,6 @@ import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.text.TextUtils;
 import android.view.Display;
 import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityEvent;
@@ -36,7 +35,6 @@ import android.util.Base64;
 public final class McpAccessibilityService extends AccessibilityService {
     private static volatile McpAccessibilityService activeInstance;
     private static final UiObservationStore OBSERVATIONS = new UiObservationStore();
-
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
@@ -83,22 +81,14 @@ public final class McpAccessibilityService extends AccessibilityService {
     }
 
     static boolean hasAccess(Context context) {
-        if (activeInstance != null) {
-            return true;
-        }
-        String expected = context.getPackageName() + "/" + McpAccessibilityService.class.getName();
-        String enabled = Settings.Secure.getString(
-                context.getContentResolver(),
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (TextUtils.isEmpty(enabled)) {
-            return false;
-        }
-        for (String entry : enabled.split(":")) {
-            if (expected.equalsIgnoreCase(entry)) {
-                return true;
-            }
-        }
-        return false;
+        return AccessibilityServiceSetting.isEnabled(context);
+    }
+
+    static boolean disableFromDashboard() {
+        McpAccessibilityService service = activeInstance;
+        if (service == null) return false;
+        service.disableSelf();
+        return true;
     }
 
     static boolean canTakeScreenshot(Context context) {
@@ -289,32 +279,43 @@ public final class McpAccessibilityService extends AccessibilityService {
         JSONObject snapshot = snapshot(service, arguments.optBoolean("includeInvisible", false));
         if (!snapshot.optBoolean("available")) return snapshot;
         int maxNodes = arguments.optInt("maxNodes", 200);
-        int maxDepth = arguments.optInt("maxDepth", 12);
+        int maxDepth = arguments.optInt("maxDepth", 30);
         int offset = arguments.optInt("offset", 0);
         boolean compact = arguments.optBoolean("compact", false);
         String query = arguments.optString("query", "").toLowerCase(java.util.Locale.ROOT);
+        java.util.Set<String> hiddenWindows = arguments.optBoolean("includeSystemWindows", false)
+                ? java.util.Collections.emptySet()
+                : UiObservationStore.backgroundSystemWindows(snapshot.getJSONArray("windows"));
         JSONArray all = snapshot.getJSONArray("nodes");
         JSONArray result = new JSONArray();
-        int matched = 0;
+        int matched = 0, systemNodesHidden = 0;
         for (int i = 0; i < all.length(); i++) {
             JSONObject node = all.getJSONObject(i);
             if (node.optInt("depth") > maxDepth) continue;
             if (compact && !UiObservationStore.meaningful(node)) continue;
+            if (UiObservationStore.inWindows(node.optString("path"), hiddenWindows)) { systemNodesHidden++; continue; }
             String searchable = (node.optString("text") + " " + node.optString("contentDescription") + " " + node.optString("viewId")).toLowerCase(java.util.Locale.ROOT);
             if (!query.isEmpty() && !searchable.contains(query)) continue;
             if (matched++ < offset) continue;
-            if (result.length() < maxNodes) result.put(compact ? UiObservationStore.compact(node) : node);
+            if (result.length() < maxNodes) {
+                JSONObject item = compact ? UiObservationStore.compact(node) : new JSONObject(node.toString());
+                // "13.2%" alone is useless; say which row it belongs to.
+                if (!query.isEmpty()) {
+                    String row = UiObservationStore.rowText(all, node.optString("path"));
+                    if (!row.isEmpty()) item.put("row", row);
+                }
+                result.put(item);
+            }
         }
-        // The observation always fingerprints the same visible tree, regardless
-        // of the caller's query, page size or detail preferences.
         JSONObject visible = arguments.optBoolean("includeInvisible", false) ? snapshot(service, false) : snapshot;
-        String observationId = OBSERVATIONS.record(fingerprint(visible), android.os.SystemClock.elapsedRealtime());
+        String observationId = OBSERVATIONS.record(visible, android.os.SystemClock.elapsedRealtime());
         JSONObject response = new JSONObject().put("available", true)
                 .put("packageName", snapshot.optString("packageName"))
                 .put("windowTitle", snapshot.optString("windowTitle"))
                 .put("observationId", observationId).put("nodes", result).put("count", result.length())
                 .put("matchedCount", matched).put("truncated", offset + result.length() < matched || snapshot.optBoolean("truncated"));
         if (offset + result.length() < matched) response.put("nextOffset", offset + result.length());
+        if (systemNodesHidden > 0) response.put("systemNodesHidden", systemNodesHidden);
         if (!compact) response.put("windows", snapshot.getJSONArray("windows"));
         return response;
     }
@@ -335,20 +336,25 @@ public final class McpAccessibilityService extends AccessibilityService {
                 .put("windowTitle", roots.get(0).title).put("windows", windows).put("nodes", nodes).put("truncated", counter.truncated);
     }
 
-    private static String fingerprint(JSONObject snapshot) {
-        try {
-            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(snapshot.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            return android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP);
-        } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
-    }
-
     private static void requireObservation(McpAccessibilityService service, JSONObject arguments) throws JSONException {
+        requireObservation(service, arguments, false);
+    }
+    private static void requireObservation(McpAccessibilityService service, JSONObject arguments, boolean scrolling) throws JSONException {
         if (arguments.has("observationId")) OBSERVATIONS.consume(arguments.getString("observationId"),
-                fingerprint(snapshot(service, false)), android.os.SystemClock.elapsedRealtime());
+                snapshot(service, false), arguments.has("selector") ? arguments.getJSONObject("selector")
+                        : arguments.has("direction") ? new JSONObject().put("scrollable", true) : null,
+                android.os.SystemClock.elapsedRealtime(), scrolling);
     }
 
     static synchronized JSONObject action(JSONObject arguments, long callCount) throws JSONException {
         McpAccessibilityService service = requireService();
+        String requested = arguments.optString("action", "");
+        boolean global = "back".equals(requested) || "home".equals(requested) || "recents".equals(requested);
+        if (!global && !arguments.has("observationId")) {
+            throw new CommandRuntime.CommandInputException(arguments.has("point")
+                    ? "Point actions need the observationId from the screen_capture the point was read from"
+                    : "Selector actions need the observationId from the ui_inspect that chose the target; back/home/recents need none");
+        }
         if (arguments.has("point")) return visualOperation(service, arguments, callCount, "point");
         VisualUiController.invalidate();
         requireObservation(service, arguments);
@@ -419,6 +425,11 @@ public final class McpAccessibilityService extends AccessibilityService {
         if (node == null) {
             return notFound(arguments.optJSONObject("selector"), callCount);
         }
+        if (!node.isEditable()) {
+            return nodeActionResult(node, "set_text", false, callCount)
+                    .put("isError", true).put("errorCode", "TARGET_NOT_EDITABLE")
+                    .put("next", "This is a label or button, not an input. Click it to open the field, inspect again, then type into the editable node.");
+        }
         String value = arguments.optString("text", "");
         if (arguments.optBoolean("append", false)) {
             CharSequence existing = node.getText();
@@ -436,7 +447,7 @@ public final class McpAccessibilityService extends AccessibilityService {
         McpAccessibilityService service = requireService();
         if (arguments.has("swipe")) return visualOperation(service, arguments, callCount, "swipe");
         VisualUiController.invalidate();
-        requireObservation(service, arguments);
+        requireObservation(service, arguments, true);
         JSONObject selector = arguments.optJSONObject("selector");
         AccessibilityNodeInfo node = selector == null ? findFirstScrollable(service) : findNode(service, selector);
         if (node == null) {
@@ -458,6 +469,9 @@ public final class McpAccessibilityService extends AccessibilityService {
     }
 
     private static McpAccessibilityService requireService() {
+        if (AgentUnlockActivity.ownerUiVisible) {
+            throw new CommandRuntime.CommandInputException("OWNER_SECURITY_UI: close temporary-unlock settings before Agent UI operations");
+        }
         McpAccessibilityService service = activeInstance;
         if (service == null) {
             throw new CommandRuntime.CommandInputException(
@@ -543,8 +557,8 @@ public final class McpAccessibilityService extends AccessibilityService {
                 .put("className", safe(node.getClassName()))
                 .put("packageName", safe(node.getPackageName()))
                 .put("viewId", safe(node.getViewIdResourceName()))
-                .put("text", safe(node.getText()))
-                .put("contentDescription", safe(node.getContentDescription()))
+                .put("text", node.isPassword() ? "" : safe(node.getText()))
+                .put("contentDescription", node.isPassword() ? "" : safe(node.getContentDescription()))
                 .put("visible", node.isVisibleToUser())
                 .put("enabled", node.isEnabled())
                 .put("clickable", node.isClickable())
@@ -552,6 +566,8 @@ public final class McpAccessibilityService extends AccessibilityService {
                 .put("focusable", node.isFocusable())
                 .put("focused", node.isFocused())
                 .put("editable", node.isEditable())
+                .put("checkable", node.isCheckable())
+                .put("checked", node.isChecked())
                 .put("scrollable", node.isScrollable())
                 .put("bounds", new JSONObject()
                         .put("left", bounds.left)
@@ -559,6 +575,139 @@ public final class McpAccessibilityService extends AccessibilityService {
                         .put("right", bounds.right)
                         .put("bottom", bounds.bottom))
                 .put("actions", actions);
+    }
+
+    static JSONObject perform(JSONObject arguments, long callCount) throws JSONException {
+        McpAccessibilityService service = requireService();
+        LocalUiOperation.validate(arguments);
+        try {
+            return LocalUiOperation.run(arguments, new LocalUiOperation.Driver() {
+                public JSONObject step(JSONObject request, boolean execute) throws Exception {
+                    synchronized (McpAccessibilityService.class) {
+                        return localStep(service, request, execute);
+                    }
+                }
+                public long now() { return android.os.SystemClock.elapsedRealtime(); }
+                public void pause(long millis) throws InterruptedException { Thread.sleep(millis); }
+                public void checkCancelled() { RelayRequestScope.checkCurrent(); }
+            }).put("toolCallCount", callCount);
+        } catch (RuntimeException error) { throw error; }
+        catch (Exception error) { throw new IllegalStateException(error); }
+    }
+
+    // Resolve and act on the same live node in this call, without an old snapshot ticket.
+    static JSONObject localStep(McpAccessibilityService service, JSONObject args, boolean execute) throws JSONException {
+        android.os.PowerManager power = (android.os.PowerManager) service.getSystemService(Context.POWER_SERVICE);
+        android.app.KeyguardManager keyguard = (android.app.KeyguardManager) service.getSystemService(Context.KEYGUARD_SERVICE);
+        if (keyguard != null && (keyguard.isKeyguardLocked() || keyguard.isDeviceLocked())) return localBlocked("UNLOCK_REQUIRED", "");
+        if (power == null || !power.isInteractive()) return localBlocked("SCREEN_OFF", "");
+        AccessibilityNodeInfo root = service.getRootInActiveWindow();
+        String pkg = root == null ? "" : safe(root.getPackageName());
+        boolean anyPackage = LocalUiOperation.ANY_PACKAGE.equals(args.getString("packageName")) && !execute;
+        if (!anyPackage && !args.getString("packageName").equals(pkg)) return localBlocked("APP_NOT_FOREGROUND", pkg);
+        JSONObject result = new JSONObject().put("packageName", pkg);
+        JSONArray evidence = new JSONArray();
+        appendNode(root, "0", 0, 30, false, evidence, new Counter(4000));
+        JSONArray compact = new JSONArray();
+        for (int i = 0; i < evidence.length() && compact.length() < 120; i++) {
+            JSONObject item = evidence.getJSONObject(i);
+            if (UiObservationStore.meaningful(item)) compact.put(UiObservationStore.compact(item));
+        }
+        result.put("screen", compact).put("screenTruncated", evidence.length() >= 4000 || compact.length() >= 120);
+        List<AccessibilityNodeInfo> found = new ArrayList<>();
+        String action = args.getString("action");
+        Counter targetBudget = new Counter(4000);
+        if ("scroll".equals(action) && args.optJSONObject("selector") == null) {
+            // No container named: scroll the page's main list, not its scrolling wrapper.
+            AccessibilityNodeInfo main = mainScrollable(root, pkg);
+            if (main != null) found.add(main);
+        } else {
+            collectLocalTargets(root, args.optJSONObject("selector"), pkg, "scroll".equals(action), found, targetBudget, 0);
+        }
+        if (found.size() < 2 && (targetBudget.remaining <= 0 || targetBudget.truncated)) return localBlocked("UI_TREE_TRUNCATED", pkg);
+        if (found.size() != 1) return result.put("status", found.isEmpty() ? "not_found" : "ambiguous")
+                .put("performed", false).put("isError", !found.isEmpty())
+                .put("errorCode", found.isEmpty() ? "UI_TARGET_NOT_FOUND" : "AMBIGUOUS_TARGET");
+        AccessibilityNodeInfo target = found.get(0);
+        result.put("target", UiObservationStore.briefTarget(describeNode(target, "", 0)));
+        if (!execute) return result.put("status", "observed").put("performed", false);
+        if (!target.refresh() || (args.has("selector") && !matches(target, args.getJSONObject("selector"))))
+            return result.put("status", "not_ready").put("performed", false);
+        if (!target.isEnabled() || !target.isVisibleToUser()) return result.put("status", "not_ready").put("performed", false);
+        AccessibilityNodeInfo receiver = "click".equals(action) ? clickableNode(target) : target;
+        if (receiver == null || !receiver.isEnabled() || !receiver.isVisibleToUser()
+                || !pkg.equals(safe(receiver.getPackageName())))
+            return result.put("status", "not_ready").put("performed", false);
+        // Recheck foreground and screen after traversal, immediately before dispatch.
+        root = service.getRootInActiveWindow();
+        if (root == null || !pkg.equals(safe(root.getPackageName())) || target.getWindowId() != root.getWindowId())
+            return localBlocked("APP_NOT_FOREGROUND", root == null ? "" : safe(root.getPackageName()));
+        if (!power.isInteractive() || (keyguard != null && (keyguard.isKeyguardLocked() || keyguard.isDeviceLocked())))
+            return localBlocked("SCREEN_NOT_READY", pkg);
+        RelayRequestScope.checkCurrent();
+        VisualUiController.invalidate();
+        boolean performed;
+        if ("click".equals(action)) performed = receiver.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        else if ("long_click".equals(action)) performed = receiver.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK);
+        else if ("type".equals(action)) {
+            if (!receiver.isEditable()) return result.put("status", "failed").put("isError", true).put("errorCode", "TARGET_NOT_EDITABLE").put("performed", false);
+            Bundle bundle = new Bundle();
+            bundle.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, args.getString("text"));
+            performed = receiver.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle);
+        } else if ("scroll".equals(action)) performed = receiver.performAction("backward".equals(args.optString("direction"))
+                ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+        else throw new CommandRuntime.CommandInputException("ui.perform unsupported action");
+        return result.put("status", performed ? "performed" : "failed").put("performed", performed)
+                .put("isError", !performed).put("action", action).put("receiver", UiObservationStore.briefTarget(describeNode(receiver, "", 0)));
+    }
+
+    private static void collectLocalTargets(AccessibilityNodeInfo node, JSONObject selector, String pkg,
+            boolean scroll, List<AccessibilityNodeInfo> found, Counter budget, int depth) {
+        if (node == null || found.size() >= 2) return;
+        if (budget.remaining-- <= 0 || depth > 30) { budget.truncated = true; return; }
+        if (node.isVisibleToUser() && pkg.equals(safe(node.getPackageName()))
+                && (selector == null || matches(node, selector)) && (!scroll || node.isScrollable())) found.add(node);
+        for (int i = 0; i < node.getChildCount() && found.size() < 2; i++)
+            collectLocalTargets(node.getChild(i), selector, pkg, scroll, found, budget, depth + 1);
+    }
+
+    /**
+     * Apps nest scrollables (a CoordinatorLayout around a RecyclerView). The main list is an
+     * innermost scrollable, and the largest one when there are several (list vs carousel).
+     */
+    private static AccessibilityNodeInfo mainScrollable(AccessibilityNodeInfo root, String pkg) {
+        List<AccessibilityNodeInfo> innermost = new ArrayList<>();
+        collectInnermostScrollables(root, pkg, innermost, new Counter(4000), 0);
+        AccessibilityNodeInfo best = null;
+        long bestArea = -1;
+        Rect bounds = new Rect();
+        for (AccessibilityNodeInfo node : innermost) {
+            node.getBoundsInScreen(bounds);
+            long area = (long) Math.max(0, bounds.width()) * Math.max(0, bounds.height());
+            if (area > bestArea) { best = node; bestArea = area; }
+        }
+        return best;
+    }
+
+    /** Returns true when node or a descendant is a visible scrollable of pkg. */
+    private static boolean collectInnermostScrollables(AccessibilityNodeInfo node, String pkg,
+            List<AccessibilityNodeInfo> found, Counter budget, int depth) {
+        if (node == null || budget.remaining-- <= 0 || depth > 30) return false;
+        boolean below = false;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            below |= collectInnermostScrollables(node.getChild(i), pkg, found, budget, depth + 1);
+        }
+        boolean self = node.isScrollable() && node.isVisibleToUser() && pkg.equals(safe(node.getPackageName()));
+        if (self && !below) found.add(node);
+        return self || below;
+    }
+
+    private static JSONObject localBlocked(String code, String pkg) throws JSONException {
+        JSONObject blocked = new JSONObject().put("status", "blocked").put("isError", true).put("performed", false)
+                .put("errorCode", code).put("packageName", pkg).put("executionState", "not_started");
+        if ("APP_NOT_FOREGROUND".equals(code) && !pkg.isEmpty()) blocked.put("next",
+                "Foreground app is " + pkg + ". If your previous step opened it, retry with packageName " + pkg + ".");
+        return blocked;
     }
 
     private static AccessibilityNodeInfo findNode(McpAccessibilityService service, JSONObject selector) {

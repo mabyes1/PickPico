@@ -26,6 +26,8 @@ public class RelayClientTest {
     private RelayClient.Listener listener;
     private WebSocket socket;
     private ConnectivityManager connectivityManager;
+    private android.os.PowerManager power;
+    private android.os.PowerManager.WakeLock cpuLock;
 
     @Before public void setUp() throws Exception {
         looper = mockStatic(Looper.class);
@@ -33,6 +35,10 @@ public class RelayClientTest {
         Context context = mock(Context.class);
         SharedPreferences prefs = mock(SharedPreferences.class);
         connectivityManager = mock(ConnectivityManager.class);
+        power = mock(android.os.PowerManager.class);
+        cpuLock = mock(android.os.PowerManager.WakeLock.class);
+        when(context.getSystemService(Context.POWER_SERVICE)).thenReturn(power);
+        when(power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "MCPocket:relayCpu")).thenReturn(cpuLock);
         when(context.getApplicationContext()).thenReturn(context);
         when(context.getSharedPreferences(anyString(), anyInt())).thenReturn(prefs);
         when(context.getSystemService(Context.CONNECTIVITY_SERVICE)).thenReturn(connectivityManager);
@@ -40,6 +46,7 @@ public class RelayClientTest {
         listener = mock(RelayClient.Listener.class);
         relay = new RelayClient(context, "https://example.invalid", listener);
         socket = mock(WebSocket.class);
+        when(socket.send(anyString())).thenReturn(true);
         field("webSocket").set(relay, socket);
     }
 
@@ -59,6 +66,86 @@ public class RelayClientTest {
         // A late failure callback must not schedule a second connection.
         invoke("recover", new Class<?>[]{WebSocket.class, String.class}, socket, "late failure");
         verify(handlers.constructed().get(0), times(1)).postDelayed(any(Runnable.class), anyLong());
+    }
+
+    @Test public void cpuLeaseSurvivesTransportFailureAndReleasesOnStop() throws Exception {
+        invoke("acquireCpuWakeLock", new Class<?>[]{});
+        when(cpuLock.isHeld()).thenReturn(true);
+        invoke("acquireCpuWakeLock", new Class<?>[]{});
+        verify(cpuLock, times(2)).acquire(60_000L);
+        assertTrue(relay.diagnostics().getBoolean("cpuWakeLockHeld"));
+        invoke("recover", new Class<?>[]{WebSocket.class, String.class}, socket, "network lost");
+        verify(cpuLock, never()).release();
+        relay.close();
+        verify(cpuLock).release();
+        assertFalse(relay.diagnostics().getBoolean("cpuWakeLockHeld"));
+    }
+
+    @Test public void cpuLeaseFailureIsVisibleWithoutCrashingTransport() throws Exception {
+        doThrow(new SecurityException("denied")).when(cpuLock).acquire(60_000L);
+        invoke("acquireCpuWakeLock", new Class<?>[]{});
+        assertEquals("SecurityException", relay.diagnostics().getString("cpuWakeLockError"));
+        assertFalse(relay.diagnostics().getBoolean("cpuWakeLockHeld"));
+    }
+
+    @Test public void screenOnWithoutSocketReconnectsImmediatelyInsteadOfWaitingForBackoff() throws Exception {
+        field("webSocket").set(relay, null);
+        field("reconnectAttempt").set(relay, 5);
+        invoke("probeAfterWake", new Class<?>[]{});
+        verify(handlers.constructed().get(0)).post(any(Runnable.class));
+        assertEquals(0, field("reconnectAttempt").get(relay));
+        assertEquals(1L, relay.diagnostics().getLong("wakeProbeCount"));
+        assertFalse(relay.diagnostics().getString("lastWakeProbeAt").isEmpty());
+    }
+
+    @Test public void screenOnWithSocketStillCountsTheWakeProbe() throws Exception {
+        invoke("probeAfterWake", new Class<?>[]{});
+        assertEquals(1L, relay.diagnostics().getLong("wakeProbeCount"));
+    }
+
+    @Test public void latePushProbesTheCurrentSocketWithoutDroppingIncomingWork() throws Exception {
+        ((java.util.concurrent.ScheduledExecutorService) field("heartbeatExecutor").get(relay)).shutdownNow();
+        java.util.concurrent.ScheduledExecutorService executor = mock(java.util.concurrent.ScheduledExecutorService.class);
+        field("heartbeatExecutor").set(relay, executor);
+        doAnswer(call -> {
+            try (MockedStatic<android.os.SystemClock> clock = mockStatic(android.os.SystemClock.class)) {
+                ((Runnable) call.getArgument(0)).run();
+            }
+            return null;
+        }).when(executor).execute(any(Runnable.class));
+        relay.wakeFromPush();
+        verify(socket).send(contains("\"type\":\"ping\""));
+        assertSame(socket, field("webSocket").get(relay));
+        verify(socket, never()).cancel();
+        assertEquals(1L, relay.diagnostics().getLong("wakeProbeCount"));
+        assertEquals(0L, relay.diagnostics().getLong("disconnectCount"));
+    }
+
+    @Test public void shortFuseProbePingDoesNotCountAsAPeriodicHeartbeatTick() throws Exception {
+        long[] now = {0L};
+        try (MockedStatic<android.os.SystemClock> clock = mockStatic(android.os.SystemClock.class)) {
+            clock.when(android.os.SystemClock::elapsedRealtime).thenAnswer(call -> now[0]);
+            Class<?>[] types = {WebSocket.class, long.class, boolean.class};
+
+            now[0] = 0L;
+            when(power.isInteractive()).thenReturn(true);
+            invoke("sendHeartbeat", types, socket, 6_000L, false);
+            verify(socket).send(contains("\"type\":\"ping\""));
+            verify(socket).send(contains("\"interactive\":true"));
+            now[0] = 500_000L;
+            field("pendingHeartbeatNonce").set(relay, null);
+            invoke("sendHeartbeat", types, socket, 6_000L, false);
+            assertEquals(0L, relay.diagnostics().getJSONObject("heartbeatGaps").getLong("maxTickGapMs"));
+
+            // Periodic ticks are what the gap tracker measures.
+            field("pendingHeartbeatNonce").set(relay, null);
+            now[0] = 1_000_000L;
+            invoke("sendHeartbeat", types, socket, 15_000L, true);
+            field("pendingHeartbeatNonce").set(relay, null);
+            now[0] = 1_500_000L;
+            invoke("sendHeartbeat", types, socket, 15_000L, true);
+            assertEquals(500_000L, relay.diagnostics().getJSONObject("heartbeatGaps").getLong("maxTickGapMs"));
+        }
     }
 
     @Test public void oldSocketCannotDisconnectNewSocket() throws Exception {
