@@ -2,6 +2,8 @@
 
 工作區的 `D:\coding-tools-mcp\AGENTS.md` 照樣適用。小修補可以，但要放對地方，不要往大檔案或散落的清單裡疊。
 
+現況、待辦和踩過的坑在 `CURRENT-STATUS.md`，開工前先看，狀態變了就更新。
+
 ## 結構
 
 - 能力的中繼資料只放 `CapabilityCatalog`；`CommandRuntime` 只寫 `register(id, schema, handler)`，實作放 `McpToolActions` 或獨立類別。
